@@ -12,11 +12,11 @@ router = APIRouter(prefix="/api")
 _APPLIANCE = "/appliances/{appliance_id:path}"
 # main の exception handler が cuble の例外から変換する status。
 _CLOUD_ERRORS: dict[int | str, dict[str, Any]] = {
-    503: {
-        "description": "token のファイルが無い・読めないか、refresh token が失効した (`mise run login` でログインし直す)、または token の保存先に書けない"
+    500: {
+        "description": "refresh token が失効し、ログインし直そうとしたが、Auth0 が ID とパスワードを拒否したか CAPTCHA を求めた (以後はサーバーを起動し直すまで同じ)"
     },
     502: {
-        "description": "Panasonic のクラウドか Auth0 とつながらないか、エラーを返したか、応答を解釈できない"
+        "description": "Panasonic のクラウドか Auth0 とつながらないか、エラーを返したか、応答を解釈できない。または、ログインし直しが一時的な理由で失敗した後、次に試すまでの間"
     },
     504: {"description": "Panasonic のクラウドか Auth0 が期限までに応答しない"},
 }

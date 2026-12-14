@@ -25,17 +25,14 @@ mise install   # ツールと Python・web UI の依存を入れ、git hooks を
 
 ### ログイン
 
-サーバーを起動する前に、1 回だけブラウザで Panasonic のアカウントにログインします。ログイン画面は CAPTCHA を求めることがあるので、サーバーが ID とパスワードで自動でログインすることはできません。
+サーバーは起動時に、`fnox.toml` に暗号化して置いた Panasonic のアカウントのメールアドレスとパスワード (`CUBLE_USER_ID`・`CUBLE_PASSWORD`) でログインし、得た token をメモリにだけ持ちます。`mise run dev` と `mise run run-image` は、fnox で復号した値を環境変数で渡します (復号に要るものと値の入れ方は [docs/development.md の「secret」](docs/development.md#secret))。ほかの方法で起動するときは、この 2 つの環境変数を渡します。
 
-```sh
-mise run login
-```
+ログインできないとき (値が無い・誤っている、ログイン画面が CAPTCHA を求めた等) は、サーバーはエラーを出して終了します。Docker の restart policy などで自動的に起動し直させると、そのたびにログインを試し、失敗が続くと Auth0 がアカウントをブロックするので、終了したら原因を直してから起動してください。`mise run dev` はソースの変更で再起動する開発用の起動なので、ログインに失敗しても終了せず、ソースを保存するたびにログインを試します。
 
-表示された URL を、開発者ツールの Console を開いたブラウザで開いてログインします。ログインの後、ブラウザは公式アプリ向けの `auth0://` の URL を開けずに止まり、Console にその URL が出ます (Chrome では `Failed to launch 'auth0://...?code=...&state=...'`)。その行をそのまま貼り付けます。
+起動した後は、access token の期限が近づくと refresh token で取り直し、refresh token が失効していればログインし直します。ログインし直しは、要求が集中しても一度に 1 回だけ行います。
 
-token は環境変数 `CUBLE_TOKEN_FILE` のファイル (mise では `~/.local/state/panasonic-cuble-api/token.json`) に保存します。サーバーは起動時にこの変数を必須とし、access token の期限が近づくと refresh token で取り直して、同じファイルに書き戻します。refresh token が失効したときや、ファイルが無いときは、API が 503 を返すので、`mise run login` をやり直します。
-
-`mise run run-image` は、このファイルのディレクトリをコンテナの `/data` に書き込める形で mount し、`mise run login` を実行したユーザーの UID・GID でコンテナを動かします。ほかの方法でコンテナを動かすときも、token のファイルを所有するユーザーで動かしてください (ファイルの権限は 0600 です)。
+- Auth0 がログインし直しを拒否したとき (パスワードが変わった、CAPTCHA を求めた等): API は 500 を返し、以後はログインを試さずに 500 を返し続けます。値を直してサーバーを起動し直してください。
+- ログインし直しが一時的な理由で失敗したとき (Auth0 につながらない・429 などのエラーを返した・期限までに応答しない): API は 502 か 504 を返します。次にログインを試すまで 1 分空け、その間の要求には Auth0 に送らずに 502 を返します。失敗が続くたびに間隔を倍にし、最大 1 時間まで延ばします。
 
 ### サーバーの起動
 
@@ -148,7 +145,7 @@ web UI をビルドし、API が /static/ で配信する api/src/api/static に
 
 - **Usage:** `check-image`
 
-Docker イメージを build し、read-only・capability なしで起動して /api/health と web UI が応答するかを確かめる (CI の image job と同じ)。本体には接続しない
+Docker イメージを build し、read-only・capability なしで、ID とパスワードが無ければ起動に失敗することと、/api/health と web UI が応答することを確かめる (CI の image job と同じ)。Panasonic のクラウドには接続しない
 
 ## `clean`
 
@@ -210,12 +207,6 @@ API の Python の lint と整形 (ruff)、モジュール間の依存の向き 
 
 web UI の型 (astro check)、lint と整形 (biome) を検査する
 
-## `login`
-
-- **Usage:** `login`
-
-ブラウザで Panasonic のアカウントにログインし、API サーバーが使う token を CUBLE_TOKEN_FILE に保存する
-
 ## `openapi-client`
 
 - Depends: install-web
@@ -236,6 +227,6 @@ API の OpenAPI から、web UI が API を呼ぶ関数と型 (web/src/api/gener
 
 - **Usage:** `run-image`
 
-Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する。CUBLE_TOKEN_FILE のディレクトリを mount する
+Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する
 <!-- /mise-tasks -->
 <!-- dprint-ignore-end -->

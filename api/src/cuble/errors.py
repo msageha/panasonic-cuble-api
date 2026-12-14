@@ -3,7 +3,7 @@ class CubleError(Exception):
 
 
 class CubleAuthError(CubleError):
-    """token が無い・読めない・保存できないか、Auth0 が認証や token の更新を拒否した。"""
+    """Auth0 が ID とパスワードを拒否したか CAPTCHA を求めたか、refresh token を拒否した。"""
 
 
 class CubleApiError(CubleError):

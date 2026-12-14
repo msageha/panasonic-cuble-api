@@ -13,12 +13,11 @@ api/
   .python-version
   src/
     cuble/       Panasonic のクラウドから洗濯機の情報を読むクライアント (FastAPI に依存しない)
-      auth.py      Auth0 でのログイン・token の更新と保存
+      auth.py      Auth0 でのログインと token の更新
       client.py    クラウドの API の呼び出し
       status.py    property の値の解読と運転の状態の判定
       models.py    クラウドとやりとりするデータと、このサーバーが返す形
-      login.py     mise run login の CLI
-      settings.py  環境変数 (CUBLE_TOKEN_FILE)
+      settings.py  環境変数 (CUBLE_USER_ID・CUBLE_PASSWORD)
       errors.py    例外 (main.py が HTTP status に変換する)
     api/         FastAPI 層
       routes.py    endpoint
@@ -137,9 +136,11 @@ GITHUB_TOKEN=$(gh auth token) mise exec jactionlint shellcheck -- jactionlint --
 
 ## secret
 
-Panasonic のアカウントの `USER_ID`・`PASSWORD` は、[fnox](https://fnox.jdx.dev/) の設定 `fnox.toml` に [age](https://age-encryption.org/) で暗号化して置いています。暗号化には `fnox.toml` の `recipients` の公開鍵を使い、復号には 1Password の `Private` vault にある `age-identity` の秘密鍵を使います。公開リポジトリに置いても、その秘密鍵を持つ人しか復号できません。
+Panasonic のアカウントのメールアドレス `CUBLE_USER_ID` とパスワード `CUBLE_PASSWORD` は、[fnox](https://fnox.jdx.dev/) の設定 `fnox.toml` に [age](https://age-encryption.org/) で暗号化して置いています。暗号化には `fnox.toml` の `recipients` の公開鍵を使い、復号には 1Password の `Private` vault にある `age-identity` の秘密鍵を使います。公開リポジトリに置いても、その秘密鍵を持つ人しか復号できません。
 
-サーバーはこの 2 つを使いません。クラウドのログイン画面は、ID とパスワードをプログラムから送ると CAPTCHA を求めて拒否するので、token は `mise run login` でブラウザから得て、`CUBLE_TOKEN_FILE` のファイル (リポジトリの外) に保存します。このファイルは refresh token を含むので、所有者だけが読める権限 (0600) で書きます。
+サーバーは起動時と refresh token の失効時に、この 2 つでログインします。`mise run dev`・`mise run run-image` は `fnox exec` で環境変数として渡します。
+
+ログインの要求は、ブラウザの User-Agent を付けて送ります。Auth0 の Bot Detection は、httpx の既定の User-Agent からのログインに CAPTCHA を求めて拒否します。ブラウザの User-Agent でも、Auth0 が危険と判定すれば CAPTCHA を求め、ログインは失敗します。
 
 復号には、1Password CLI (`op`) が `PATH` にあり、`Private` vault を読めるアカウントでサインインしていることが要ります (`mise install` は `op` を入れません)。
 
@@ -179,7 +180,7 @@ Panasonic のアカウントの `USER_ID`・`PASSWORD` は、[fnox](https://fnox
 - `prek`: `mise run pre-commit` で全ファイルに commit 時の hook (commit message と `no-commit-to-branch` を除く) を実行し、zizmor と jactionlint を online の検査込みで実行します。`lint` hook は `uv run --locked` で動くため、`api/uv.lock` と `api/pyproject.toml` の不整合もここで失敗します。
 - `gitleaks / gitleaks`: コミット履歴全体のシークレットスキャン (`reusable-gitleaks.yaml`)。
 - `pr-title / pr-title`: PR タイトルと、squash merge で付く ` (#<番号>)` を足したタイトルを、`.config/commitlint.config.mjs` の規則で検査します (`reusable-pr-title.yaml`)。
-- `image (amd64)` / `image (arm64)`: 各 arch の runner で `mise run check-image` を実行し、Docker イメージを build して read-only・capability なしで起動し、`/api/health` と web UI (`/static/`) が応答することを確かめます。
+- `image (amd64)` / `image (arm64)`: 各 arch の runner で `mise run check-image` を実行し、Docker イメージを build して read-only・capability なしで、ID とパスワードが無ければ起動に失敗することと、起動時のログインを外して起動したときに `/api/health` と web UI (`/static/`) が応答することを確かめます (CI には Panasonic のアカウントを渡さないため)。
 
 main への push では実行しません (main は PR 必須で、変更は PR の CI で検証してから merge されます)。workflow の外部依存 (`uses:`) は commit SHA で固定し、バージョンをコメントで併記します。CI が使う mise 本体の版は、各 job の `jdx/mise-action` の `version` (と reusable workflow の `mise-version`) で固定し、直前の `# renovate: depName=jdx/mise` を目印に Renovate が更新します。mise は `mise.toml` の `[tool_config] locked = true` により、`mise.lock` に無い版を入れません。
 

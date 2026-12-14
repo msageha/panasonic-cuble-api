@@ -1,24 +1,18 @@
 from functools import cache
-from pathlib import Path
-from typing import Annotated
 
-from pydantic import BeforeValidator, Field
+from pydantic import EmailStr, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-def _not_empty(value: object) -> object:
-    if value == "":
-        msg = "must not be empty"
-        raise ValueError(msg)
-    return value
-
-
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="CUBLE_")
+    # 検証エラーは起動のログに出るので、パスワードを含む入力値を載せない。
+    model_config = SettingsConfigDict(env_prefix="CUBLE_", hide_input_in_errors=True)
 
-    # 空の文字列は Path にすると "." になり、起動した後に読めないディレクトリとして失敗するので、起動時に拒否する。
-    token_file: Annotated[Path, BeforeValidator(_not_empty)] = Field(
-        description="ログインで得た token を保存するファイル。refresh token を含むので、ほかのユーザーが読めない場所に置く"
+    user_id: EmailStr = Field(
+        description="Panasonic のアカウント (CLUB Panasonic) にログインするメールアドレス"
+    )
+    password: SecretStr = Field(
+        min_length=1, description="Panasonic のアカウントのパスワード"
     )
 
 
