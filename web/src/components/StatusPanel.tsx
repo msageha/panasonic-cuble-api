@@ -54,14 +54,17 @@ function courseText(status: ApplianceStatus): string | null {
   return parts.length === 0 ? null : parts.join(" ・ ");
 }
 
-/** 時間を大きく出す。文字を大きくして 1 行に収まらないときも、「4 時間」「9 分」の区切りで折り返す。 */
+/**
+ * 時間を大きく出す。文字を大きくして 1 行に収まらないときは「4 時間」「9 分」の区切りで折り返し、区切りの塊も
+ * 収まらないほど狭いときだけ塊の中で折り返す (inline-block)。
+ */
 function BigDuration({ minutes }: { minutes: number }) {
   return (
     <p className="font-semibold text-5xl tabular-nums tracking-tight">
       {minutesParts(minutes).map((part, index) => (
         <span key={part}>
           {index > 0 && " "}
-          <span className="whitespace-nowrap">{part}</span>
+          <span className="inline-block">{part}</span>
         </span>
       ))}
     </p>

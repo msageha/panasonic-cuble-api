@@ -8,6 +8,8 @@ const HTTP_GATEWAY_TIMEOUT = 504;
 const MINUTES_PER_HOUR = 60;
 const MS_PER_MINUTE = 60_000;
 const MS_PER_DAY = 86_400_000;
+/** 画面の文言は日本語だけなので、時刻と日付もブラウザの言語によらず日本語の書式にする。 */
+const LOCALE = "ja-JP";
 
 // Record なので、API に値が増えると型検査が表示名の漏れを検出する。
 export const STATE_LABELS: Record<OperationState, string> = {
@@ -45,15 +47,28 @@ export function formatMinutes(minutes: number): string {
   return minutesParts(minutes).join(" ");
 }
 
+/** 時刻を、先頭に 0 を付けない「0:50」の形にする。 */
+export function formatClock(at: Date): string {
+  return at.toLocaleTimeString(LOCALE, { hour: "numeric", minute: "2-digit" });
+}
+
+export function formatDate(at: Date): string {
+  return at.toLocaleDateString(LOCALE);
+}
+
+export function timeAfter(from: Date, minutes: number): Date {
+  return new Date(from.getTime() + minutes * MS_PER_MINUTE);
+}
+
 /**
- * `from` から `minutes` 分後の時刻。先頭に 0 を付けない「0:50」の形にし、日付をまたぐときは「明日」か日付を付ける
- * (夜に始めた運転が終わる時刻や予約の時刻が、今日のものと読み違えられないように)。
+ * `from` から `minutes` 分後の時刻。今日でなければ「明日」か日付を付ける (夜に始めた運転が終わる時刻や予約の時刻が、
+ * 今日のものと読み違えられないように)。今日かどうかは、`from` ではなく表示する時点の日付で決める。
  */
 export function clockAfter(from: Date, minutes: number): string {
-  const at = new Date(from.getTime() + minutes * MS_PER_MINUTE);
-  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const at = timeAfter(from, minutes);
+  const time = formatClock(at);
   const days = Math.round(
-    (new Date(at).setHours(0, 0, 0, 0) - new Date(from).setHours(0, 0, 0, 0)) / MS_PER_DAY,
+    (new Date(at).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / MS_PER_DAY,
   );
   if (days === 0) {
     return time;
@@ -61,7 +76,7 @@ export function clockAfter(from: Date, minutes: number): string {
   if (days === 1) {
     return `明日 ${time}`;
   }
-  return `${at.toLocaleDateString([], { month: "numeric", day: "numeric" })} ${time}`;
+  return `${at.toLocaleDateString(LOCALE, { month: "numeric", day: "numeric" })} ${time}`;
 }
 
 /**
@@ -82,7 +97,7 @@ export function describeError(error: unknown): string {
     case HTTP_GATEWAY_TIMEOUT:
       return "Panasonic のサービスから洗濯機の様子を受け取れませんでした。しばらく待ってから、もう一度お試しください。";
     case HTTP_SERVICE_UNAVAILABLE:
-      return "Panasonic のアカウントへのログインが切れています。サーバーを管理している人に知らせてください。\n管理する人へ: サーバーで mise run login を実行して、ログインし直してください。直らなければ、token のファイルとその保存先に書き込めるかを確かめてください。";
+      return "Panasonic のアカウントにつながりません (ログインが切れたときなど)。サーバーを管理している人に知らせてください。\n管理する人へ: サーバーで mise run login を実行して、ログインし直してください。直らなければ、token のファイルとその保存先に書き込めるかを確かめてください。";
     default:
       return "うまく表示できませんでした。画面を読み込み直してください。";
   }

@@ -24,7 +24,12 @@ export function PropertiesPanel({ properties }: { properties: PropertyValue[] })
           <path d="m6 9 6 6 6-6" />
         </svg>
       </summary>
-      <div className="overflow-x-auto px-4 pb-4 sm:px-5">
+      <section
+        aria-label="詳細データの表"
+        className="overflow-x-auto px-4 pb-4 focus-visible:outline-2 focus-visible:outline-sky-600 sm:px-5"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: 狭い画面で横にスクロールする表の中にはフォーカスできる要素が無いので、キーボードでスクロールできるよう領域をフォーカスできるようにする (WCAG 2.1.1)
+        tabIndex={0}
+      >
         <table className="w-full min-w-xl text-left text-sm">
           <thead className="text-slate-600 dark:text-slate-300">
             <tr>
@@ -53,7 +58,7 @@ export function PropertiesPanel({ properties }: { properties: PropertyValue[] })
             ))}
           </tbody>
         </table>
-      </div>
+      </section>
     </details>
   );
 }
