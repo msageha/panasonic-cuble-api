@@ -259,6 +259,10 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
           {error}
         </p>
       )}
+      {/* 読み込んだ結果で案内が出たときに読み上げる。案内が無いときから置いておかないと、出た時に読み上げられない。 */}
+      <p aria-live="polite" className="sr-only">
+        {error === null ? shortage : null}
+      </p>
       {error === null && shortage !== null && (
         <p className="mt-3 text-slate-600 dark:text-slate-300">{shortage}</p>
       )}
