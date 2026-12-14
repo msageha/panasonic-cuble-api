@@ -17,18 +17,24 @@ export interface ApplianceStatusState {
   refresh: () => Promise<boolean>;
 }
 
-/** 洗濯機の状態を、開いた時・一定の間隔・タブが見えるようになった時に読み直す。タブが隠れている間は読まない。 */
+/**
+ * 洗濯機の状態を、開いた時と、前に読み始めてから一定の間隔が過ぎた時に読み直す。タブが隠れている間は読まず、
+ * 見えるようになった時に間隔が過ぎていれば読む。
+ */
 export function useApplianceStatus(applianceId: string): ApplianceStatusState {
   const [status, setStatus] = useState<ApplianceStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [loading, setLoading] = useState(false);
   const inFlight = useRef<AbortController | null>(null);
+  // 最後に読み始めた時刻 (performance.now())。利用者が「更新」で読んだときも、次に読むまでの間隔をここから数える。
+  const lastReadStartedAt = useRef(Number.NEGATIVE_INFINITY);
 
   const refresh = useCallback(async () => {
     inFlight.current?.abort();
     const controller = new AbortController();
     inFlight.current = controller;
+    lastReadStartedAt.current = performance.now();
     setLoading(true);
     try {
       const next = await getAppliancesApplianceIdStatus(applianceId, {
@@ -56,20 +62,32 @@ export function useApplianceStatus(applianceId: string): ApplianceStatusState {
   }, [applianceId]);
 
   useEffect(() => {
+    let timer: number | undefined;
     const poll = () => {
-      if (!document.hidden && inFlight.current === null) {
+      window.clearTimeout(timer);
+      if (document.hidden) {
+        return;
+      }
+      // 読み取り中は打ち切らない (「更新」で始めた読み取りなら、その結果を読み上げるため)。
+      if (
+        inFlight.current === null &&
+        performance.now() - lastReadStartedAt.current >= POLL_INTERVAL_MS
+      ) {
         refresh();
       }
+      // 読み取りが間隔より長く続いているときは、間隔の後に見直す。
+      const untilNext = lastReadStartedAt.current + POLL_INTERVAL_MS - performance.now();
+      timer = window.setTimeout(poll, untilNext > 0 ? untilNext : POLL_INTERVAL_MS);
     };
     poll();
-    const timer = window.setInterval(poll, POLL_INTERVAL_MS);
     document.addEventListener("visibilitychange", poll);
     return () => {
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", poll);
-      // 打ち切った読み取りが終わるのを待たずに、次の effect が読み始められるようにする。
+      // 打ち切った読み取りが終わるのを待たずに、次の effect がすぐ読み始められるようにする。
       inFlight.current?.abort();
       inFlight.current = null;
+      lastReadStartedAt.current = Number.NEGATIVE_INFINITY;
     };
   }, [refresh]);
 
