@@ -6,7 +6,7 @@ export function PropertiesPanel({ properties }: { properties: PropertyValue[] })
     <details className="group rounded-2xl bg-white shadow-sm dark:bg-slate-900">
       <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 rounded-2xl px-4 font-bold text-lg focus-visible:outline-2 focus-visible:outline-sky-600 sm:px-5 [&::-webkit-details-marker]:hidden">
         <span>
-          すべての値
+          詳細データ
           <span className="ml-2 font-normal text-slate-500 text-sm dark:text-slate-400">
             {properties.length} 件
           </span>

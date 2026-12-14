@@ -62,6 +62,7 @@ function NoticeItem({ notice, focus }: { notice: Notice; focus: boolean }) {
   const body = notice.content_html === null ? "" : plainText(notice.content_html);
   const published =
     notice.published_at === null ? null : new Date(notice.published_at).toLocaleDateString();
+  const hasSummary = notice.summary !== "";
   return (
     <li
       className="flex gap-3 py-3 focus-visible:outline-2 focus-visible:outline-sky-600"
@@ -73,13 +74,18 @@ function NoticeItem({ notice, focus }: { notice: Notice; focus: boolean }) {
         className={`mt-2 size-2 shrink-0 rounded-full ${notice.read ? "" : "bg-sky-600 dark:bg-sky-400"}`}
       />
       <div className="min-w-0 flex-1">
-        <p className="font-medium">
-          {!notice.read && <span className="sr-only">未読: </span>}
-          {notice.title}
-        </p>
-        {notice.summary !== "" && (
-          <p className="mt-0.5 text-slate-600 text-sm dark:text-slate-300">{notice.summary}</p>
+        {/* 題名は「パナソニックからのお知らせ」のように同じものが続くので、概要があれば概要を主にする。 */}
+        {(hasSummary || published !== null) && (
+          <p className="text-slate-500 text-xs dark:text-slate-400">
+            {[hasSummary ? notice.title : null, published]
+              .filter((part) => part !== null)
+              .join(" ・ ")}
+          </p>
         )}
+        <p className="mt-0.5 font-medium">
+          {!notice.read && <span className="sr-only">未読: </span>}
+          {hasSummary ? notice.summary : notice.title}
+        </p>
         {body !== "" && (
           <details className="mt-1 text-sm">
             <summary className="cursor-pointer text-sky-700 hover:text-sky-900 focus-visible:outline-2 focus-visible:outline-sky-600 dark:text-sky-300 dark:hover:text-sky-100">
@@ -90,19 +96,16 @@ function NoticeItem({ notice, focus }: { notice: Notice; focus: boolean }) {
             </p>
           </details>
         )}
-        <p className="mt-1 flex flex-wrap gap-x-3 text-slate-500 text-xs dark:text-slate-400">
-          {published !== null && <span>{published}</span>}
-          {link !== null && (
-            <a
-              className="text-sky-700 underline underline-offset-2 hover:text-sky-900 dark:text-sky-300 dark:hover:text-sky-100"
-              href={link}
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              詳しく見る
-            </a>
-          )}
-        </p>
+        {link !== null && (
+          <a
+            className="mt-1 inline-block text-sky-700 text-sm underline underline-offset-2 hover:text-sky-900 dark:text-sky-300 dark:hover:text-sky-100"
+            href={link}
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            詳しく見る
+          </a>
+        )}
       </div>
     </li>
   );

@@ -4,9 +4,9 @@ import { type Appliance, getAppliances } from "@/api/generated";
 import { NoticesPanel } from "@/components/NoticesPanel";
 import { PropertiesPanel } from "@/components/PropertiesPanel";
 import { Spinner } from "@/components/Spinner";
-import { Alerts, FlagsPanel, StatusPanel, SupplyPanel } from "@/components/StatusPanel";
+import { Alerts, StatusPanel, SupplyPanel } from "@/components/StatusPanel";
 import { useApplianceStatus } from "@/components/useApplianceStatus";
-import { describeError } from "@/lib/terms";
+import { describeError, formatMinutes, STATE_LABELS } from "@/lib/terms";
 
 const ROUND_BUTTON_CLASS =
   "flex size-11 shrink-0 items-center justify-center rounded-full bg-white text-slate-600 shadow-sm hover:not-aria-disabled:bg-slate-100 aria-disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-sky-600 dark:bg-slate-900 dark:text-slate-300 dark:hover:not-aria-disabled:bg-slate-800";
@@ -38,16 +38,6 @@ function Placeholder() {
       <div className="h-72 rounded-2xl bg-slate-200 dark:bg-slate-800" />
       <div className="h-72 rounded-2xl bg-slate-200 dark:bg-slate-800" />
     </div>
-  );
-}
-
-/** 状態を初めて読めるまでの間、状態のカードの場所を確保しておく。 */
-function PlaceholderCard() {
-  return (
-    <div
-      aria-hidden="true"
-      className="h-72 rounded-2xl bg-slate-200 motion-safe:animate-pulse dark:bg-slate-800"
-    />
   );
 }
 
@@ -100,6 +90,21 @@ function ApplianceView({ appliance }: { appliance: Appliance }) {
       ? ""
       : ` ・ ${updatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} に更新`;
   const firstLoad = status === null && error === null;
+  const name = appliance.nickname || "洗濯機";
+
+  // ほかのタブを見ていても分かるよう、タブの名前に残り時間か運転の状態を出す。
+  useEffect(() => {
+    if (status === null) {
+      return;
+    }
+    const remaining = status.remaining_minutes;
+    const summary =
+      status.state === "running" && remaining !== null
+        ? `残り ${formatMinutes(remaining)}`
+        : STATE_LABELS[status.state];
+    document.title = `${summary} ・ ${name}`;
+  }, [status, name]);
+
   const liveText = firstLoad ? "状態を読み込んでいます" : announcement;
   return (
     <>
@@ -109,6 +114,7 @@ function ApplianceView({ appliance }: { appliance: Appliance }) {
             aria-disabled={loading || undefined}
             aria-label="状態を読み直す"
             className={ROUND_BUTTON_CLASS}
+            title="状態を読み直す"
             // 読み取り中は disabled にしない。フォーカスが外れ、キーボードで操作を続けられなくなる。
             onClick={async () => {
               if (!loading) {
@@ -123,29 +129,22 @@ function ApplianceView({ appliance }: { appliance: Appliance }) {
           </button>
         }
         subtitle={`${appliance.product_number}${updated}`}
-        title={appliance.nickname || "洗濯機"}
+        title={name}
       />
       <p className="sr-only" role="status">
         {liveText}
       </p>
       {error !== null && <ErrorMessage message={error} />}
       {status !== null && <Alerts status={status} />}
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-        <div className="flex flex-col gap-4">
-          {status !== null && updatedAt !== null && (
-            <>
-              <StatusPanel status={status} updatedAt={updatedAt} />
-              <FlagsPanel status={status} />
-            </>
-          )}
-          {firstLoad ? <PlaceholderCard /> : null}
+      {status !== null && updatedAt !== null ? (
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <StatusPanel status={status} updatedAt={updatedAt} />
+          <SupplyPanel status={status} />
         </div>
-        {/* お知らせは状態とは別に読むので、状態を読めないときも出す。 */}
-        <div className="flex flex-col gap-4">
-          {status !== null && <SupplyPanel status={status} />}
-          <NoticesPanel applianceId={appliance.appliance_id} />
-        </div>
-      </div>
+      ) : null}
+      {firstLoad ? <Placeholder /> : null}
+      {/* お知らせは状態とは別に読むので、状態を読めないときも出す。 */}
+      <NoticesPanel applianceId={appliance.appliance_id} />
       {status !== null && <PropertiesPanel properties={status.properties} />}
     </>
   );

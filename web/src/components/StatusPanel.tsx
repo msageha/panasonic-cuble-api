@@ -83,7 +83,11 @@ function Headline({ status, updatedAt }: { status: ApplianceStatus; updatedAt: D
       </div>
     );
   }
-  return <p className="font-semibold text-3xl">{STATE_HEADLINES[status.state]}</p>;
+  const headline =
+    status.state === "error" && status.error_code !== null
+      ? `異常 ${status.error_code} が起きています`
+      : STATE_HEADLINES[status.state];
+  return <p className="font-semibold text-3xl">{headline}</p>;
 }
 
 /** 洗濯・乾燥・今の工程の残り時間の内訳。運転中で、機器が示している項目だけを並べる。 */
@@ -120,18 +124,36 @@ function flagText(value: boolean | null, on: string, off: string): string {
   return value ? on : off;
 }
 
-/** 運転の状態・コース・工程・残り時間。 */
+/** 扉・チャイルドロック・遠隔操作。状態のカードの下端に小さく並べる。 */
+function Flags({ status }: { status: ApplianceStatus }) {
+  const flags: [string, string][] = [
+    ["扉", flagText(status.door_open, "開いている", "閉じている")],
+    ["チャイルドロック", flagText(status.child_lock, "オン", "オフ")],
+    ["遠隔操作", flagText(status.remote_control_allowed, "オン", "オフ")],
+  ];
+  return (
+    <dl className="grid grid-cols-3 gap-2 border-slate-200 border-t pt-4 dark:border-slate-800">
+      {flags.map(([label, text]) => (
+        <div key={label}>
+          <dt className="text-slate-600 text-xs dark:text-slate-300">{label}</dt>
+          <dd className="font-medium text-sm">{text}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** 運転の状態・コース・残り時間・工程と、扉などの状態。 */
 export function StatusPanel({ status, updatedAt }: { status: ApplianceStatus; updatedAt: Date }) {
-  const course = courseText(status);
-  // 機器は運転していないときも最後の工程や進行の値を返すので、今の状態と食い違うものは出さない。
-  // 工程は電源が切れている・通信できないときに、進行 (乾燥中等) は運転中以外のときに隠す。
-  const showStage = status.state !== "off" && status.state !== "unavailable";
-  const stage = [
-    showStage ? status.stage : null,
-    status.state === "running" ? status.progress : null,
-  ]
-    .filter((part) => part !== null)
-    .join(" ・ ");
+  // 機器は運転していないときも最後のコース・工程・進行の値を返すので、今の状態と食い違うものは出さない。
+  // コースと工程は電源が切れている・通信できないときに、進行 (乾燥中・残時間見直し中等) は運転中以外のときに隠す。
+  const inactive = status.state === "off" || status.state === "unavailable";
+  const course = inactive ? null : courseText(status);
+  const details: [string, string | null][] = [
+    ["工程", inactive ? null : status.stage],
+    ["状況", status.state === "running" ? status.progress : null],
+  ];
+  const shownDetails = details.filter((item): item is [string, string] => item[1] !== null);
   return (
     <section
       aria-label="運転の状態"
@@ -148,8 +170,18 @@ export function StatusPanel({ status, updatedAt }: { status: ApplianceStatus; up
         )}
       </div>
       <Headline status={status} updatedAt={updatedAt} />
-      {stage !== "" && <p className="text-slate-700 dark:text-slate-200">{stage}</p>}
+      {shownDetails.length > 0 && (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+          {shownDetails.map(([label, text]) => (
+            <div className="contents" key={label}>
+              <dt className="text-slate-600 text-sm leading-6 dark:text-slate-300">{label}</dt>
+              <dd className="text-slate-800 dark:text-slate-100">{text}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <RemainingBreakdown status={status} />
+      <Flags status={status} />
     </section>
   );
 }
@@ -197,28 +229,6 @@ export function Alerts({ status }: { status: ApplianceStatus }) {
   );
 }
 
-/** 扉・チャイルドロック・遠隔操作の許可。 */
-export function FlagsPanel({ status }: { status: ApplianceStatus }) {
-  const flags: [string, string][] = [
-    ["扉", flagText(status.door_open, "開いている", "閉じている")],
-    ["チャイルドロック", flagText(status.child_lock, "オン", "オフ")],
-    ["遠隔操作", flagText(status.remote_control_allowed, "オン", "オフ")],
-  ];
-  return (
-    <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6.5rem),1fr))] gap-3">
-      {flags.map(([label, text]) => (
-        <div
-          className="rounded-2xl bg-white px-3 py-3 shadow-sm sm:px-4 dark:bg-slate-900"
-          key={label}
-        >
-          <dt className="text-slate-600 text-sm dark:text-slate-300">{label}</dt>
-          <dd className="mt-1 font-medium">{text}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
 /** 洗剤・柔軟剤の自動投入の設定・銘柄・タンクの残量。 */
 export function SupplyPanel({ status }: { status: ApplianceStatus }) {
   const headingId = useId();
@@ -234,7 +244,7 @@ export function SupplyPanel({ status }: { status: ApplianceStatus }) {
       <h2 className="font-bold text-lg" id={headingId}>
         自動投入
       </h2>
-      <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
+      <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
         {supplies.map(([label, supply]) => (
           <div className="rounded-xl bg-slate-100 p-3 dark:bg-slate-800" key={label}>
             <h3 className="font-semibold">{label}</h3>
