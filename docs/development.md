@@ -68,12 +68,14 @@ web が API を呼ぶ関数と型 (`web/src/api/generated.ts`。追跡しない)
 | ベースイメージ | tag と digest で固定する (Renovate が更新する)                                                                                              |
 
 root filesystem を read-only にし、capability をすべて外しても動きます。`mise run run-image` はその設定で起動します。
+停止を求められたサーバーは、処理中の要求 (最大 25 秒) と、そこで始めた token の更新 (Auth0 の応答を最大 30 秒待つ) を終えてから止まります。Docker は既定で 10 秒後に強制終了し、Auth0 が差し替えた refresh token を保存する前に止まると `mise run login` をやり直すことになるので、停止の猶予を 60 秒にします。
 
 | `docker run`                       | docker compose                           |
 | ---------------------------------- | ---------------------------------------- |
 | `--read-only`                      | `read_only: true`                        |
 | `--cap-drop ALL`                   | `cap_drop: [ALL]`                        |
 | `--security-opt no-new-privileges` | `security_opt: [no-new-privileges:true]` |
+| `--stop-timeout 60`                | `stop_grace_period: 60s`                 |
 
 shell が無いので、`docker exec <container> sh` で入れず、shell を前提にしたコマンド (compose の healthcheck の `CMD-SHELL`、`command` の中のパイプや変数展開等) も動きません。
 中を調べるときは `docker run --rm --entrypoint python panasonic-cuble-api:latest -c '<code>'` で起動します。

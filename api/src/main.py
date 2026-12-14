@@ -21,10 +21,14 @@ from cuble.settings import get_settings
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     store = TokenStore(get_settings().token_file)
     async with httpx.AsyncClient() as http:
-        app.state.cuble = CubleClient(
-            http=http, auth=Authenticator(http=http, store=store)
-        )
-        yield
+        auth = Authenticator(http=http, store=store)
+        app.state.cuble = CubleClient(http=http, auth=auth)
+        try:
+            yield
+        finally:
+            # 要求が期限で 504 を返した後も token の更新は続くので、HTTP client を閉じる前に終える
+            # (Auth0 が refresh token を差し替えた後に止めると、新しい token を保存できない)。
+            await auth.wait_for_refresh()
 
 
 app = FastAPI(

@@ -98,7 +98,7 @@ curl -s "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/s
 
 `state` は `off`・`unavailable`・`error`・`running`・`paused`・`finished`・`reserved`・`waiting`・`unknown` のいずれかです。`properties` には、機器が返した ECHONET Lite 形式の property (番号・名前・16 進の値・値の意味) がすべて入ります。名前と値の意味は、クラウドが返す機種の仕様から引くので、仕様に無い property では `null` です。
 
-クラウドの API がエラーを返したときや、つながらないときは 502、期限までに応答しないときは 504 を返します。
+クラウドの API がエラーを返したときや、つながらないときは 502、期限までに応答しないときは 504 を返します。クラウドに問い合わせる endpoint は、問い合わせが何回続いても 25 秒で打ち切って 504 を返します。
 
 ## 注意
 

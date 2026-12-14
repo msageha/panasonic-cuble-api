@@ -10,6 +10,7 @@ CAPTCHA を要求しうるので、最初のログインは人がブラウザで
 import asyncio
 import base64
 import hashlib
+import logging
 import os
 import secrets
 import tempfile
@@ -24,6 +25,8 @@ from pydantic import ValidationError
 
 from cuble.errors import CubleApiError, CubleAuthError, CubleTimeoutError
 from cuble.models import TokenResponse, Tokens
+
+_logger = logging.getLogger(__name__)
 
 _CLIENT_ID = "2wSeRcOi0MoAv5ByV1tSUusr5VW3CP4v"
 _AUTH0_URL = "https://auth.digital.panasonic.com"
@@ -236,12 +239,15 @@ class Authenticator:
     def __init__(self, *, http: httpx.AsyncClient, store: TokenStore) -> None:
         self._http = http
         self._store = store
-        # 同時の要求が並んで refresh すると、rotation された refresh token の一方が無効になる。
-        self._lock = asyncio.Lock()
+        # 実行中の更新。同時の要求が並んで refresh すると、rotation された refresh token の一方が無効になるので、
+        # 更新中に来た要求は同じ更新を待つ。
+        self._refresh: asyncio.Task[str] | None = None
 
     async def access_token(self) -> str:
         """
         有効な access token を返す。
+
+        呼び出し元が待つのをやめても (期限による cancel など)、始めた更新は最後まで行って保存する。
 
         Raises:
             CubleAuthError: token が無いか、更新を Auth0 が拒否したとき。
@@ -249,33 +255,41 @@ class Authenticator:
             CubleApiError: Auth0 と通信できないか、応答を解釈できないとき。
 
         """
-        # ほかの要求が token を更新し終えるのを待つ時間を区切る。更新そのものは、Auth0 への要求の
-        # timeout だけで区切る (Auth0 が refresh token を差し替えた後に止めると、新しい token を保存できない)。
-        try:
-            async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
-                await self._lock.acquire()
-        except TimeoutError as e:
-            msg = "timed out waiting for another request to refresh the access token"
-            raise CubleApiError(msg) from e
-        try:
-            tokens = self._store.load()
-            if datetime.now(UTC) >= tokens.expires_at - _REFRESH_MARGIN:
-                self._store.check_writable()
-                response = await _request_token(
-                    self._http,
-                    form={
-                        "grant_type": "refresh_token",
-                        "client_id": _CLIENT_ID,
-                        "refresh_token": tokens.refresh_token,
-                    },
-                )
-                refreshed = _tokens(response, refresh_token=tokens.refresh_token)
-                # 更新の間に `cuble.login` が新しい token を保存していれば、それを上書きしない。
-                current = self._store.load()
-                if current.refresh_token != tokens.refresh_token:
-                    return current.access_token
-                self._store.save(refreshed)
-                return refreshed.access_token
+        tokens = self._store.load()
+        if datetime.now(UTC) < tokens.expires_at - _REFRESH_MARGIN:
             return tokens.access_token
-        finally:
-            self._lock.release()
+        if self._refresh is None:
+            self._refresh = asyncio.create_task(self._refresh_tokens(tokens))
+            self._refresh.add_done_callback(self._forget_refresh)
+        # Auth0 が refresh token を差し替えた後に更新を止めると、新しい token を保存できず、ログインし直すまで
+        # 使えなくなる。呼び出し元の cancel が更新に及ばないよう shield する。
+        return await asyncio.shield(self._refresh)
+
+    async def wait_for_refresh(self) -> None:
+        """実行中の更新があれば、終わるまで待つ。更新の失敗は投げない (`_forget_refresh` が記録する)。"""
+        if self._refresh is not None:
+            await asyncio.wait([self._refresh])
+
+    def _forget_refresh(self, task: asyncio.Task[str]) -> None:
+        self._refresh = None
+        # 待っていた呼び出し元がみな期限でやめた後に失敗すると、ほかに受け取る者がいないので、失敗はすべてここで記録する。
+        if not task.cancelled() and (error := task.exception()) is not None:
+            _logger.warning("access token refresh failed: %s", error)
+
+    async def _refresh_tokens(self, tokens: Tokens) -> str:
+        self._store.check_writable()
+        response = await _request_token(
+            self._http,
+            form={
+                "grant_type": "refresh_token",
+                "client_id": _CLIENT_ID,
+                "refresh_token": tokens.refresh_token,
+            },
+        )
+        refreshed = _tokens(response, refresh_token=tokens.refresh_token)
+        # 更新の間に `cuble.login` が新しい token を保存していれば、それを上書きしない。
+        current = self._store.load()
+        if current.refresh_token != tokens.refresh_token:
+            return current.access_token
+        self._store.save(refreshed)
+        return refreshed.access_token

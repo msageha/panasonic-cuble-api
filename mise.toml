@@ -146,6 +146,7 @@ description = "Docker イメージを build し、root filesystem を read-only 
 depends = ["build-image"]
 # mise run login が保存した token のディレクトリを渡す。サーバーが token を更新して書き戻すので、書き込める mount にする。
 # token のファイルは所有者だけが読み書きできる権限 (0600) なので、mise run login を実行したユーザーで動かす。
+# 処理中の要求と token の更新を終えてから止まれるよう、停止の猶予を延ばす (理由は docs/development.md の「Docker イメージ」)。
 run = """
 # login・dev は api/ で動くので、相対パスや空の値ではそれらと同じファイルを指せない。
 case "$CUBLE_TOKEN_FILE" in
@@ -161,7 +162,7 @@ if [ "$(id -u)" -eq 0 ]; then
 fi
 mkdir -p "$(dirname "$CUBLE_TOKEN_FILE")"
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -p 8000:8000 \\
-  --user "$(id -u):$(id -g)" \\
+  --stop-timeout 60 --user "$(id -u):$(id -g)" \\
   -v "$(dirname "$CUBLE_TOKEN_FILE"):/data" -e CUBLE_TOKEN_FILE="/data/$(basename "$CUBLE_TOKEN_FILE")" \\
   panasonic-cuble-api:latest
 """
