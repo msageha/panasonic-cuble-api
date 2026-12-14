@@ -25,12 +25,8 @@ pnpm = "12.27.0"
 [tasks.dev]
 description = "API の開発サーバーを http://127.0.0.1:8000 で起動する。ソースを変えると自動で再起動する"
 dir = "{{config_root}}/api"
-run = "uv run --locked uvicorn main:app --reload --app-dir src --host 127.0.0.1 --port 8000"
-
-[tasks.login]
-description = "ブラウザで Panasonic のアカウントにログインし、API サーバーが使う token を CUBLE_TOKEN_FILE に保存する"
-dir = "{{config_root}}/api"
-run = "PYTHONPATH=src uv run --locked python -m cuble.login"
+# サーバーが Panasonic のアカウントにログインするので、fnox.toml の ID とパスワードを環境変数で渡す。
+run = "fnox exec -- uv run --locked uvicorn main:app --reload --app-dir src --host 127.0.0.1 --port 8000"
 
 [tasks.lint]
 description = "API の Python の lint と整形 (ruff)、モジュール間の依存の向き (import-linter)、型 (ty) を検査する"
@@ -142,41 +138,39 @@ description = "Docker イメージ panasonic-cuble-api:latest を build する"
 run = "docker build -t panasonic-cuble-api:latest ."
 
 [tasks.run-image]
-description = "Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する。CUBLE_TOKEN_FILE のディレクトリを mount する"
+description = "Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する"
 depends = ["build-image"]
-# mise run login が保存した token のディレクトリを渡す。サーバーが token を更新して書き戻すので、書き込める mount にする。
-# token のファイルは所有者だけが読み書きできる権限 (0600) なので、mise run login を実行したユーザーで動かす。
-# 処理中の要求と token の更新を終えてから止まれるよう、停止の猶予を延ばす (理由は docs/development.md の「Docker イメージ」)。
+# サーバーが Panasonic のアカウントにログインするので、fnox.toml の ID とパスワードを環境変数で渡す。
+# -e に値を書かず、fnox exec が設定した環境変数から渡す (値をコマンドラインに載せない)。
 run = """
-# login・dev は api/ で動くので、相対パスや空の値ではそれらと同じファイルを指せない。
-case "$CUBLE_TOKEN_FILE" in
-  /*) ;;
-  *)
-    echo "CUBLE_TOKEN_FILE must be an absolute path" >&2
-    exit 1
-    ;;
-esac
-if [ "$(id -u)" -eq 0 ]; then
-  echo "run-image runs the container as the current user; run it as a non-root user" >&2
-  exit 1
-fi
-mkdir -p "$(dirname "$CUBLE_TOKEN_FILE")"
-docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -p 8000:8000 \\
-  --stop-timeout 60 --user "$(id -u):$(id -g)" \\
-  -v "$(dirname "$CUBLE_TOKEN_FILE"):/data" -e CUBLE_TOKEN_FILE="/data/$(basename "$CUBLE_TOKEN_FILE")" \\
+fnox exec -- docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -p 8000:8000 \\
+  -e CUBLE_USER_ID -e CUBLE_PASSWORD \\
   panasonic-cuble-api:latest
 """
 
 [tasks.check-image]
-description = "Docker イメージを build し、read-only・capability なしで起動して /api/health と web UI が応答するかを確かめる (CI の image job と同じ)。本体には接続しない"
+description = "Docker イメージを build し、read-only・capability なしで、ID とパスワードが無ければ起動に失敗することと、/api/health と web UI が応答することを確かめる (CI の image job と同じ)。Panasonic のクラウドには接続しない"
 depends = ["build-image"]
 # host 側の port は空きを Docker に選ばせ、開発サーバーと衝突させない。
 run = """
 body=$(mktemp)
 trap 'rm -f "$body"' EXIT
-# token は渡さない。起動に要る CUBLE_TOKEN_FILE だけを、存在しないファイルで与える。
+# イメージの既定のコマンドが app を読み込み、ID とパスワードが無ければ、設定の検証で起動に失敗して終了すること。
+if output=$(docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges panasonic-cuble-api:latest 2>&1); then
+  echo "the server started without CUBLE_USER_ID and CUBLE_PASSWORD" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$output" | grep -q 'Application startup failed' \\
+  || ! printf '%s\n' "$output" | grep -qE 'validation errors? for Settings'; then
+  printf '%s\n' "$output" >&2
+  echo "the server did not fail at startup for the missing CUBLE_USER_ID and CUBLE_PASSWORD" >&2
+  exit 1
+fi
+# サーバーはクラウドの API を呼ぶ要求が来るまでログインしないので、架空の ID とパスワードで起動し、
+# クラウドを使わない /api/health と web UI だけを確かめる。
 container=$(docker create --read-only --cap-drop ALL --security-opt no-new-privileges \\
-  -e CUBLE_TOKEN_FILE=/nonexistent/token.json -p 127.0.0.1::8000 panasonic-cuble-api:latest)
+  -e CUBLE_USER_ID=check-image@example.invalid -e CUBLE_PASSWORD=check-image \\
+  -p 127.0.0.1::8000 panasonic-cuble-api:latest)
 # 失敗したときは (起動直後に終了して docker port が失敗した場合も) container のログを出してから片付ける
 trap 'rc=$?; [ "$rc" -eq 0 ] || docker logs "$container"; docker rm -f "$container" >/dev/null; rm -f "$body"; exit "$rc"' EXIT
 trap 'exit 130' INT TERM
@@ -256,9 +250,6 @@ pnpm --dir web install --frozen-lockfile
 [env]
 # astro は既定で、利用状況を telemetry.astro.build へ送る。
 ASTRO_TELEMETRY_DISABLED = "1"
-# mise run login が保存し、mise run dev の API サーバーが読む token。refresh token を含むので、リポジトリの外に置く。
-# 環境変数で指定したときはそれを使う。
-CUBLE_TOKEN_FILE = "{{ get_env(name='CUBLE_TOKEN_FILE', default=env.HOME ~ '/.local/state/panasonic-cuble-api/token.json') }}"
 
 [settings]
 lockfile = true

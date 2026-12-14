@@ -2,6 +2,7 @@ import { ApiError } from "@/api/fetcher";
 import type { CourseKind, OperationState } from "@/api/generated";
 
 const HTTP_NOT_FOUND = 404;
+const HTTP_INTERNAL_SERVER_ERROR = 500;
 const HTTP_BAD_GATEWAY = 502;
 const HTTP_SERVICE_UNAVAILABLE = 503;
 const HTTP_GATEWAY_TIMEOUT = 504;
@@ -96,8 +97,10 @@ export function describeError(error: unknown): string {
     case HTTP_BAD_GATEWAY:
     case HTTP_GATEWAY_TIMEOUT:
       return "Panasonic のサービスから洗濯機の様子を受け取れませんでした。しばらく待ってから、もう一度お試しください。";
+    case HTTP_INTERNAL_SERVER_ERROR:
+      return "サーバーで問題が起きています (Panasonic のアカウントにログインできないときなど)。サーバーを管理している人に知らせてください。\n管理する人へ: 原因は API の応答の detail にあります。ログインを拒否されたときは、fnox.toml の ID とパスワードを確かめ、直したらサーバーを起動し直してください。";
     case HTTP_SERVICE_UNAVAILABLE:
-      return "Panasonic のアカウントにつながりません (ログインが切れたときなど)。サーバーを管理している人に知らせてください。\n管理する人へ: サーバーで mise run login を実行して、ログインし直してください。直らなければ、token のファイルとその保存先に書き込めるかを確かめてください。";
+      return "Panasonic のアカウントへのログインに失敗したので、しばらく試すのを控えています。しばらく待ってから、もう一度お試しください。";
     default:
       return "うまく表示できませんでした。画面を読み込み直してください。";
   }

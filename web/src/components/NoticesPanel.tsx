@@ -179,7 +179,7 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
         }
       } catch {
         if (!controller.signal.aborted) {
-          // 状態の読み取りも同じ原因 (ログインが切れた等) で失敗していれば、その案内が画面の上部に出る。
+          // 状態の読み取りも同じ原因 (ログインできない等) で失敗していれば、その案内が画面の上部に出る。
           // 同じ長い案内を 2 度出さないよう、ここでは短く言う。
           setError("お知らせを読み込めませんでした。");
         }
