@@ -98,7 +98,7 @@ export function describeError(error: unknown): string {
     case HTTP_GATEWAY_TIMEOUT:
       return "Panasonic のサービスから洗濯機の様子を受け取れませんでした。しばらく待ってから、もう一度お試しください。";
     case HTTP_INTERNAL_SERVER_ERROR:
-      return "サーバーで問題が起きています (Panasonic のアカウントにログインできないときなど)。サーバーを管理している人に知らせてください。\n管理する人へ: 原因は API の応答の detail にあります。ログインを拒否されたときは、fnox.toml の ID とパスワードを確かめ、直したらサーバーを起動し直してください。";
+      return "サーバーで問題が起きています (Panasonic のアカウントにログインできないときなど)。サーバーを管理している人に知らせてください。\n管理する人へ: 原因は API の応答の detail にあります。ログインを拒否されたときは、サーバーに渡した ID とパスワード (CUBLE_USER_ID・CUBLE_PASSWORD) を確かめ、直したらサーバーを起動し直してください。";
     case HTTP_SERVICE_UNAVAILABLE:
       return "Panasonic のアカウントへのログインに失敗したので、しばらく試すのを控えています。しばらく待ってから、もう一度お試しください。";
     default:
