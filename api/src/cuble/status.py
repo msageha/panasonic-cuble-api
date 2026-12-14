@@ -117,7 +117,9 @@ def decode_status(
     *, properties: list[CloudProperty], model: ApplianceModel
 ) -> ApplianceStatus:
     specs = {spec.id: spec for spec in model.properties}
-    values = {prop.id: prop.params[0].value for prop in properties if prop.params}
+    returned = {prop.id: prop.params[0].value for prop in properties if prop.params}
+    # 空の値は時間やコースとして解読できないので、要約では値が無いものとして読み、properties にだけ残す。
+    values = {id_: value for id_, value in returned.items() if value}
 
     def label(id_: str) -> str | None:
         if id_ not in values or id_ not in specs:
@@ -173,10 +175,10 @@ def decode_status(
             PropertyValue(
                 id=id_,
                 name=specs[id_].name if id_ in specs else None,
-                value=values[id_],
+                value=returned[id_],
                 label=label(id_),
             )
-            for id_ in sorted(values)
+            for id_ in sorted(returned)
         ],
     )
 
