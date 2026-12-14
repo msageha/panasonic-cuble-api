@@ -73,8 +73,9 @@ function BigDuration({ minutes }: { minutes: number }) {
 
 /** 残り時間や予約の時間を大きく出す。出す時間が無い状態では、状態の一文を出す。 */
 function Headline({ status, updatedAt }: { status: ApplianceStatus; updatedAt: Date }) {
+  // API は残り時間を運転中と一時停止中にだけ返す。
   const remaining = status.remaining_minutes;
-  if ((status.state === "running" || status.state === "paused") && remaining !== null) {
+  if (remaining !== null) {
     return (
       <div>
         <p className="text-slate-600 dark:text-slate-300">残り</p>
@@ -155,23 +156,21 @@ function Rows({ rows, narrow = false }: { rows: Row[]; narrow?: boolean }) {
   );
 }
 
-/** 工程・状況と、今の工程・洗濯・乾燥の残り時間。機器が示していて、今の状態と食い違わないものだけを返す。 */
-function progressRows(status: ApplianceStatus, inactive: boolean): Row[] {
+/** 工程・状況と、今の工程・洗濯・乾燥の残り時間のうち、API が返したもの。 */
+function progressRows(status: ApplianceStatus): Row[] {
   const rows: [string, string | null][] = [
-    ["工程", inactive ? null : status.stage],
-    ["状況", status.state === "running" ? status.progress : null],
+    ["工程", status.stage],
+    ["状況", status.progress],
   ];
-  if (status.state === "running" || status.state === "paused") {
-    const remaining: [string, number | null][] = [
-      ["今の工程の残り", status.step_remaining_minutes],
-      ["洗濯の残り", status.washing_remaining_minutes],
-      ["乾燥の残り", status.drying_remaining_minutes],
-    ];
-    for (const [label, minutes] of remaining) {
-      // 全体の残り時間と同じ値は、見出しの繰り返しにしかならない (乾燥だけのコースなど)。
-      if (minutes !== null && minutes !== status.remaining_minutes) {
-        rows.push([label, formatMinutes(minutes)]);
-      }
+  const remaining: [string, number | null][] = [
+    ["今の工程の残り", status.step_remaining_minutes],
+    ["洗濯の残り", status.washing_remaining_minutes],
+    ["乾燥の残り", status.drying_remaining_minutes],
+  ];
+  for (const [label, minutes] of remaining) {
+    // 全体の残り時間と同じ値は、見出しの繰り返しにしかならない (乾燥だけのコースなど)。
+    if (minutes !== null && minutes !== status.remaining_minutes) {
+      rows.push([label, formatMinutes(minutes)]);
     }
   }
   return rows.flatMap(([label, value]) => (value === null ? [] : [{ label, value }]));
@@ -179,11 +178,8 @@ function progressRows(status: ApplianceStatus, inactive: boolean): Row[] {
 
 /** 運転の状態・コース・残り時間・工程と、扉などの状態。 */
 export function StatusPanel({ status, updatedAt }: { status: ApplianceStatus; updatedAt: Date }) {
-  // 機器は運転していないときも最後のコース・工程・進行の値を返すので、今の状態と食い違うものは出さない。
-  // コースと工程は電源が切れている・通信できないときに、進行 (乾燥中・残時間見直し中等) は運転中以外のときに隠す。
-  const inactive = status.state === "off" || status.state === "unavailable";
-  const course = inactive ? null : courseText(status);
-  const progress = progressRows(status, inactive);
+  const course = courseText(status);
+  const progress = progressRows(status);
   const flags: Row[] = [
     // 進行の行と見出しの幅をそろえるため、同じ表に区切り線を引いて続ける。
     {
