@@ -382,6 +382,17 @@ class Authenticator:
         # 記録されないので、次の要求が間隔を空けずにログインを試し直す。
         return await asyncio.shield(self._update)
 
+    def discard(self, access_token: str) -> None:
+        """
+        クラウドが拒否した access token を、次の access_token() で取り直させる。
+
+        拒否された token が今の token のときだけ捨てる。同時に拒否された要求の一方が先に取り直した token は捨てない。
+        """
+        if self._tokens is not None and self._tokens.access_token == access_token:
+            self._tokens = self._tokens.model_copy(
+                update={"expires_at": datetime.now(UTC)}
+            )
+
     async def _update_tokens(self) -> str:
         try:
             if self._tokens is not None:
@@ -429,11 +440,19 @@ class Authenticator:
             tokens = await _password_login(
                 user_id=self._user_id, password=self._password
             )
+        # 失敗の理由は、要求の期限で呼び出し元がみな打ち切られた後も運用者に届くよう、ログにも残す
+        # (以後の要求は、Auth0 に送らずに同じ拒否か、次に試すまでの秒数だけを返す)。
         except CubleAuthError as e:
             self._login_rejection = str(e)
+            _logger.error("login rejected; not retrying until restart: %s", e)  # noqa: TRY400 - 例外の文字列が原因のすべてで、traceback は要らない
             raise
-        except CubleApiError:
+        except CubleApiError as e:
             self._login_retry_at = time.monotonic() + self._login_retry_interval
+            _logger.warning(
+                "login failed; retrying in %d seconds: %s",
+                self._login_retry_interval,
+                e,
+            )
             self._login_retry_interval = min(
                 self._login_retry_interval * 2, _LOGIN_RETRY_MAX_SECONDS
             )

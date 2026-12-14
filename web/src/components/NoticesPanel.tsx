@@ -21,6 +21,11 @@ interface NoticeList {
   /** 次に読む位置。 */
   nextOffset: number;
   hasMore: boolean;
+  /**
+   * 先頭から読み進める間に、お知らせの総数が変わった。クラウドは位置 (offset) でしか続きを返さないので、増減した分だけ
+   * 読み飛ばしたり、新しく届いたものが表示に入らなかったりしうる。
+   */
+  totalChanged: boolean;
 }
 
 interface PageResult {
@@ -32,8 +37,9 @@ interface PageResult {
   focus: number | "heading" | null;
 }
 
-/** 表示中の一覧 `shown` に、`offset` から読んだページを反映した結果を返す。 */
-function applyPage(shown: Notice[], page: Notices, offset: number): PageResult {
+/** 表示中の一覧 `current` (まだ無ければ null) に、`offset` から読んだページを反映した結果を返す。 */
+function applyPage(current: NoticeList | null, page: Notices, offset: number): PageResult {
+  const shown = current?.notices ?? [];
   // 読む間にお知らせが増えると、前に読んだものが次のページにずれて来るので、id で重複を除く (同じページの中も)。
   const ids = new Set(shown.map((notice) => notice.id));
   const added: Notice[] = [];
@@ -55,19 +61,29 @@ function applyPage(shown: Notice[], page: Notices, offset: number): PageResult {
     focus = "heading";
   }
   return {
-    list: { notices: [...shown, ...added], total: page.total, nextOffset, hasMore },
+    list: {
+      notices: [...shown, ...added],
+      total: page.total,
+      nextOffset,
+      hasMore,
+      totalChanged: current !== null && (current.totalChanged || current.total !== page.total),
+    },
     focus,
   };
 }
 
-/** 総数に届かないまま、クラウドが続きを返さなくなったときに、読めなかった分があることを伝える文。 */
+/** 表示していないお知らせがありうるときに、そのことを伝える文。 */
 function shortageMessage(list: NoticeList): string | null {
-  if (list.hasMore || list.nextOffset >= list.total) {
-    return null;
+  // 総数に届かないまま、クラウドが続きを返さなくなった。
+  if (!list.hasMore && list.nextOffset < list.total) {
+    return list.notices.length === 0
+      ? "お知らせを読み込めませんでした。"
+      : "残りのお知らせを読み込めませんでした。";
   }
-  return list.notices.length === 0
-    ? "お知らせを読み込めませんでした。"
-    : "残りのお知らせを読み込めませんでした。";
+  if (list.totalChanged) {
+    return "読み込む間にお知らせが増減したので、表示していないものがあるかもしれません。画面を読み込み直してください。";
+  }
+  return null;
 }
 
 /** `focus` は「さらに表示」で足した先頭の項目に付け、キーボードで続きをそのまま読めるようにする。 */
@@ -166,7 +182,7 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
         if (controller.signal.aborted) {
           return;
         }
-        const result = applyPage(current?.notices ?? [], page, offset);
+        const result = applyPage(current, page, offset);
         setList(result.list);
         setError(null);
         // 押したボタンにフォーカスが残っているときだけ移す (待つ間に利用者が移した先は奪わない)。
@@ -243,6 +259,10 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
           {error}
         </p>
       )}
+      {/* 読み込んだ結果で案内が出たときに読み上げる。案内が無いときから置いておかないと、出た時に読み上げられない。 */}
+      <p aria-live="polite" className="sr-only">
+        {error === null ? shortage : null}
+      </p>
       {error === null && shortage !== null && (
         <p className="mt-3 text-slate-600 dark:text-slate-300">{shortage}</p>
       )}
