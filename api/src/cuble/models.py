@@ -267,24 +267,32 @@ class ApplianceStatus(BaseModel):
     """洗濯機の今の状態。主な値の要約と、機器が返したすべての property。"""
 
     state: OperationState = Field(description="運転の状態")
-    stage: str | None = Field(description="工程 (運転中・乾燥工程等)")
-    progress: str | None = Field(description="工程より細かい運転の状況 (乾燥中等)")
-    course_code: str | None = Field(description="選んでいるコースの値 (16 進 2 桁)")
-    course: str | None = Field(description="選んでいるコースの名前")
+    stage: str | None = Field(
+        description="工程 (運転中・乾燥工程等)。電源が切れている・通信できないときは null"
+    )
+    progress: str | None = Field(
+        description="工程より細かい運転の状況 (乾燥中等)。運転中でなければ null"
+    )
+    course_code: str | None = Field(
+        description="選んでいるコースの値 (16 進 2 桁)。電源が切れている・通信できないときは null"
+    )
+    course: str | None = Field(
+        description="選んでいるコースの名前。電源が切れている・通信できないときは null"
+    )
     course_kind: CourseKind | None = Field(
-        description="選んでいるコースの種類。値が既知の範囲に無ければ null"
+        description="選んでいるコースの種類。電源が切れている・通信できないときと、値が既知の範囲に無いときは null"
     )
     remaining_minutes: int | None = Field(
-        description="洗濯・乾燥の残り時間 (分)。機器が示していなければ null"
+        description="洗濯・乾燥の残り時間 (分)。運転中・一時停止中でないか、機器が示していなければ null"
     )
     washing_remaining_minutes: int | None = Field(
-        description="洗濯の残り時間 (分)。機器が示していなければ null"
+        description="洗濯の残り時間 (分)。運転中・一時停止中でないか、機器が示していなければ null"
     )
     drying_remaining_minutes: int | None = Field(
-        description="乾燥の残り時間 (分)。機器が示していなければ null"
+        description="乾燥の残り時間 (分)。運転中・一時停止中でないか、機器が示していなければ null"
     )
     step_remaining_minutes: int | None = Field(
-        description="今の工程の残り時間 (分)。機器が示していなければ null"
+        description="今の工程の残り時間 (分)。運転中・一時停止中でないか、機器が示していなければ null"
     )
     door_open: bool | None = Field(description="扉が開いている")
     remote_control_allowed: bool | None = Field(

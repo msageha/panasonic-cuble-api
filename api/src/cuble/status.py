@@ -127,18 +127,28 @@ def decode_status(
                 return option.label
         return None
 
+    state = _state(values)
     reserved = values.get(_RESERVATION) == "41"
+    # 機器は運転していないときも最後のコース・工程・進行・残り時間を返し続けるので、今の状態と食い違う値は要約に入れない
+    # (電源が切れているのに「乾燥中」と読ませない)。元の値は properties に残る。
+    powered = state not in {OperationState.OFF, OperationState.UNAVAILABLE}
+    operating = state in {OperationState.RUNNING, OperationState.PAUSED}
+    course = values.get(_COURSE) if powered else None
+
+    def minutes_while_operating(id_: str) -> int | None:
+        return _minutes(values.get(id_)) if operating else None
+
     return ApplianceStatus(
-        state=_state(values),
-        stage=label(_STAGE),
-        progress=label(_PROGRESS),
-        course_code=values.get(_COURSE),
-        course=label(_COURSE),
-        course_kind=_course_kind(values.get(_COURSE)),
-        remaining_minutes=_minutes(values.get(_REMAINING)),
-        washing_remaining_minutes=_minutes(values.get(_WASHING_REMAINING)),
-        drying_remaining_minutes=_minutes(values.get(_DRYING_REMAINING)),
-        step_remaining_minutes=_minutes(values.get(_STEP_REMAINING)),
+        state=state,
+        stage=label(_STAGE) if powered else None,
+        progress=label(_PROGRESS) if state == OperationState.RUNNING else None,
+        course_code=course,
+        course=label(_COURSE) if powered else None,
+        course_kind=_course_kind(course),
+        remaining_minutes=minutes_while_operating(_REMAINING),
+        washing_remaining_minutes=minutes_while_operating(_WASHING_REMAINING),
+        drying_remaining_minutes=minutes_while_operating(_DRYING_REMAINING),
+        step_remaining_minutes=minutes_while_operating(_STEP_REMAINING),
         door_open=_flag(values.get(_DOOR), on="41", off="42"),
         remote_control_allowed=_flag(values.get(_REMOTE_CONTROL), on="01", off="02"),
         child_lock=_flag(values.get(_CHILD_LOCK), on="01", off="02"),

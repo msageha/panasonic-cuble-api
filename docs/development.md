@@ -25,8 +25,9 @@ api/
     main.py      FastAPI アプリとセキュリティヘッダの middleware
 web/             web UI (Astro + React + Tailwind CSS)。静的ファイルにビルドする
   src/
-    api/client.ts  API の呼び出し。呼ぶ関数と型は API の OpenAPI から生成する (src/api/generated.ts)
-    components/    画面の部品
+    api/           API の呼び出し。呼ぶ関数と型は API の OpenAPI から生成し (generated.ts)、fetcher.ts で送る
+    components/    画面の部品と、状態を読み直す hook
+    lib/           表示の文言と書式、お知らせの本文 (HTML) を文字とリンクに分ける処理
     pages/         ページと、API の /docs (Swagger UI) が読む swagger-ui-dist の配布物 (swagger-ui/[file].ts)
 ```
 

@@ -9,6 +9,7 @@ ID とパスワードを送り、Authorization Code + PKCE で token を得る�
 import asyncio
 import base64
 import hashlib
+import logging
 import math
 import re
 import secrets
@@ -24,10 +25,13 @@ from pydantic import BaseModel, Field, SecretStr, ValidationError
 from cuble.errors import (
     CubleApiError,
     CubleAuthError,
+    CubleError,
     CubleLoginDeferredError,
     CubleTimeoutError,
 )
 from cuble.models import TokenResponse, Tokens
+
+_logger = logging.getLogger(__name__)
 
 _CLIENT_ID = "2wSeRcOi0MoAv5ByV1tSUusr5VW3CP4v"
 _AUTH0_URL = "https://auth.digital.panasonic.com"
@@ -50,9 +54,6 @@ _LOGIN_USER_AGENT = (
 _MAX_LOGIN_REDIRECTS = 10
 # httpx の timeout は接続や受信の間隔ごとにかかり、要求の全体にはかからないので、全体の待ち時間をこれで区切る。
 REQUEST_TIMEOUT_SECONDS = 30
-# ほかの要求の更新を待つ上限。更新は refresh・ログイン・code の交換の 3 段で、それぞれを
-# REQUEST_TIMEOUT_SECONDS で区切るので、その合計を待つ。
-_LOCK_WAIT_SECONDS = REQUEST_TIMEOUT_SECONDS * 3
 # ログインが一時的な理由 (429・通信の失敗等) で失敗したら、次に試すまでこの間隔を空け、
 # 失敗が続くたびに倍にして上限で止める。要求のたびに試すと、アクセスが集中したときにログインが
 # Auth0 へ繰り返し飛び、試行の制限を長引かせたり、アカウントのブロックにつながったりする。
@@ -351,8 +352,9 @@ class Authenticator:
         # 一時的な理由でログインに失敗した後、次に試してよい時刻 (time.monotonic) と、その次の間隔。
         self._login_retry_at: float | None = None
         self._login_retry_interval = _LOGIN_RETRY_INITIAL_SECONDS
-        # 同時の要求が並んで refresh すると、rotation された refresh token の一方が無効になる。
-        self._lock = asyncio.Lock()
+        # 実行中の token の更新 (refresh かログイン)。同時の要求が並んで refresh すると、rotation された
+        # refresh token の一方が無効になるので、更新中に来た要求は同じ更新を待つ。
+        self._update: asyncio.Task[str] | None = None
 
     async def access_token(self) -> str:
         """
@@ -367,25 +369,38 @@ class Authenticator:
             CubleApiError: Auth0 と通信できないか、応答を解釈できないとき。
 
         """
-        # ほかの要求が token を更新し終えるのを待つ時間を区切る。更新そのものは、Auth0 への要求の
-        # timeout だけで区切る (Auth0 が refresh token を差し替えた後に止めると、新しい token を失う)。
+        if (
+            self._tokens is not None
+            and datetime.now(UTC) < self._tokens.expires_at - _REFRESH_MARGIN
+        ):
+            return self._tokens.access_token
+        if self._update is None:
+            self._update = asyncio.create_task(self._update_tokens())
+            self._update.add_done_callback(self._report_update_failure)
+        # 更新は Auth0 への要求の timeout だけで区切り、呼び出し元の cancel (要求の期限等) が及ばないよう shield する。
+        # Auth0 が refresh token を差し替えた後に止めると新しい token を失い、ログインの途中で止めると失敗として
+        # 記録されないので、次の要求が間隔を空けずにログインを試し直す。
+        return await asyncio.shield(self._update)
+
+    async def _update_tokens(self) -> str:
         try:
-            async with asyncio.timeout(_LOCK_WAIT_SECONDS):
-                await self._lock.acquire()
-        except TimeoutError as e:
-            msg = "timed out waiting for another request to refresh the access token"
-            raise CubleApiError(msg) from e
-        try:
-            if (
-                self._tokens is not None
-                and datetime.now(UTC) >= self._tokens.expires_at - _REFRESH_MARGIN
-            ):
+            if self._tokens is not None:
                 self._tokens = await self._refresh(self._tokens)
             if self._tokens is None:
                 self._tokens = await self._log_in()
             return self._tokens.access_token
         finally:
-            self._lock.release()
+            # 終わった更新を、この後に来た要求に待たせない (その要求は、更新が残した状態から判断する)。
+            self._update = None
+
+    def _report_update_failure(self, task: asyncio.Task[str]) -> None:
+        # 待っていた呼び出し元がみな cancel された後の失敗は、ほかに受け取る者がいない。CubleError は、ログインの
+        # 失敗なら _log_in が記録して次の要求に返し、refresh の失敗なら次の要求が試し直すので、取り出すだけにする。
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is not None and not isinstance(error, CubleError):
+            _logger.error("access token update failed unexpectedly", exc_info=error)
 
     async def _refresh(self, tokens: Tokens) -> Tokens | None:
         """refresh token で token を更新する。Auth0 が refresh token を拒否したら None を返す。"""
