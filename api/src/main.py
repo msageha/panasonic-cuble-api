@@ -8,7 +8,12 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from api import WebFiles, router
 from cuble.auth import Authenticator, TokenStore
 from cuble.client import CubleClient
-from cuble.errors import CubleApiError, CubleApplianceNotFoundError, CubleAuthError
+from cuble.errors import (
+    CubleApiError,
+    CubleApplianceNotFoundError,
+    CubleAuthError,
+    CubleTimeoutError,
+)
 from cuble.settings import get_settings
 
 
@@ -55,6 +60,14 @@ async def cloud_failed(_request: Request, exc: CubleApiError) -> JSONResponse:
     return JSONResponse(
         {"detail": f"the Panasonic cloud failed: {exc}"},
         status_code=status.HTTP_502_BAD_GATEWAY,
+    )
+
+
+@app.exception_handler(CubleTimeoutError)
+async def cloud_timed_out(_request: Request, exc: CubleTimeoutError) -> JSONResponse:
+    return JSONResponse(
+        {"detail": f"the Panasonic cloud did not respond in time: {exc}"},
+        status_code=status.HTTP_504_GATEWAY_TIMEOUT,
     )
 
 

@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 from pydantic import ValidationError
 
-from cuble.errors import CubleApiError, CubleAuthError
+from cuble.errors import CubleApiError, CubleAuthError, CubleTimeoutError
 from cuble.models import TokenResponse, Tokens
 
 _CLIENT_ID = "2wSeRcOi0MoAv5ByV1tSUusr5VW3CP4v"
@@ -81,6 +81,7 @@ async def complete_login(
 
     Raises:
         CubleAuthError: callback URL が `request` に対応しないか、Auth0 が交換を拒否したとき。
+        CubleTimeoutError: Auth0 が期限までに応答しないとき。
         CubleApiError: Auth0 と通信できないか、応答を解釈できないとき。
 
     """
@@ -116,7 +117,10 @@ async def _request_token(
     try:
         async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
             response = await http.post(f"{_AUTH0_URL}/oauth/token", data=form)
-    except (httpx.HTTPError, TimeoutError) as e:
+    except (httpx.TimeoutException, TimeoutError) as e:
+        msg = "Auth0 token request timed out"
+        raise CubleTimeoutError(msg) from e
+    except httpx.HTTPError as e:
         msg = f"Auth0 token request failed: {e!r}"
         raise CubleApiError(msg) from e
     if (
@@ -241,6 +245,7 @@ class Authenticator:
 
         Raises:
             CubleAuthError: token が無いか、更新を Auth0 が拒否したとき。
+            CubleTimeoutError: Auth0 が期限までに応答しないとき。
             CubleApiError: Auth0 と通信できないか、応答を解釈できないとき。
 
         """

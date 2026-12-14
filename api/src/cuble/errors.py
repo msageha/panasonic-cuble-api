@@ -3,11 +3,15 @@ class CubleError(Exception):
 
 
 class CubleAuthError(CubleError):
-    """token が無いか、Auth0 が認証や token の更新を拒否した。"""
+    """token が無い・読めない・保存できないか、Auth0 が認証や token の更新を拒否した。"""
 
 
 class CubleApiError(CubleError):
     """クラウドの API がエラーを返したか、応答を解釈できなかった。"""
+
+
+class CubleTimeoutError(CubleApiError):
+    """クラウドの API か Auth0 が、期限までに応答しなかった。"""
 
 
 class CubleApplianceNotFoundError(CubleError):

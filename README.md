@@ -33,7 +33,7 @@ mise run login
 
 表示された URL を、開発者ツールの Console を開いたブラウザで開いてログインします。ログインの後、ブラウザは公式アプリ向けの `auth0://` の URL を開けずに止まり、Console にその URL が出ます (Chrome では `Failed to launch 'auth0://...?code=...&state=...'`)。その行をそのまま貼り付けます。
 
-token は環境変数 `CUBLE_TOKEN_FILE` のファイル (mise では `~/.local/state/panasonic-cuble-api/token.json`) に保存します。サーバーは起動時にこの変数を必須とし、access token の期限 (24 時間) が近づくと refresh token で取り直して、同じファイルに書き戻します。refresh token が失効したときや、ファイルが無いときは、API が 503 を返すので、`mise run login` をやり直します。
+token は環境変数 `CUBLE_TOKEN_FILE` のファイル (mise では `~/.local/state/panasonic-cuble-api/token.json`) に保存します。サーバーは起動時にこの変数を必須とし、access token の期限が近づくと refresh token で取り直して、同じファイルに書き戻します。refresh token が失効したときや、ファイルが無いときは、API が 503 を返すので、`mise run login` をやり直します。
 
 `mise run run-image` は、このファイルのディレクトリをコンテナの `/data` に書き込める形で mount し、`mise run login` を実行したユーザーの UID・GID でコンテナを動かします。ほかの方法でコンテナを動かすときも、token のファイルを所有するユーザーで動かしてください (ファイルの権限は 0600 です)。
 
@@ -98,11 +98,11 @@ curl -s "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/s
 
 `state` は `off`・`unavailable`・`error`・`running`・`paused`・`finished`・`reserved`・`waiting`・`unknown` のいずれかです。`properties` には、機器が返した ECHONET Lite 形式の property (番号・名前・16 進の値・値の意味) がすべて入ります。名前と値の意味は、クラウドが返す機種の仕様から引くので、仕様に無い property では `null` です。
 
-クラウドの API がエラーを返したときや、つながらないときは 502 を返します。
+クラウドの API がエラーを返したときや、つながらないときは 502、期限までに応答しないときは 504 を返します。
 
 ## 注意
 
-- 認証はありません。Docker で起動したこのサーバーは、LAN 内の誰でも呼び出せ、洗濯機の状態と、アプリで登録した購入情報を読めます。LAN の外に公開するときは、認証を持つ reverse proxy を手前に置き、このサーバーの port には proxy からしか届かないようにしてください。web UI は `/static/` と `/api/` をホストの直下に置く前提なので、proxy ではパスを前置せずに公開してください。
+- 認証はありません。Docker で起動したこのサーバーは、LAN 内の誰でも呼び出せ、洗濯機の状態と、アプリで登録した購入情報・届いたお知らせを読めます。LAN の外に公開するときは、認証を持つ reverse proxy を手前に置き、このサーバーの port には proxy からしか届かないようにしてください。web UI は `/static/` と `/api/` をホストの直下に置く前提なので、proxy ではパスを前置せずに公開してください。
 
 ## 開発
 

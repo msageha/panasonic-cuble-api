@@ -213,7 +213,7 @@ class PropertyValue(BaseModel):
 
 class OperationState(StrEnum):
     """
-    運転の状態。公式アプリと同じ規則で、上から順に当てはまるものを選ぶ。
+    運転の状態。公式アプリと同じ規則で選ぶ。off・unavailable・error を、この順に工程より優先する。
 
     - off: 電源が切れている
     - unavailable: 機器が特殊動作中で、通信できない
@@ -223,7 +223,7 @@ class OperationState(StrEnum):
     - finished: 運転が終わった (ふんわりキープ中を含む)
     - reserved: 予約して、運転の開始を待っている
     - waiting: 運転の前で、予約していない
-    - unknown: 工程の値が公式アプリの知らない値
+    - unknown: 工程の値が無いか、公式アプリの知らない値
     """
 
     OFF = "off"

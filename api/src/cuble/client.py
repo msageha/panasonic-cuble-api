@@ -11,7 +11,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from cuble.auth import REQUEST_TIMEOUT_SECONDS, Authenticator
-from cuble.errors import CubleApiError, CubleApplianceNotFoundError
+from cuble.errors import CubleApiError, CubleApplianceNotFoundError, CubleTimeoutError
 from cuble.models import (
     Appliance,
     ApplianceModel,
@@ -35,7 +35,7 @@ class CubleClient:
     def __init__(self, *, http: httpx.AsyncClient, auth: Authenticator) -> None:
         self._http = http
         self._auth = auth
-        # 機種の仕様は変わらないので、品番ごとに 1 回だけ取る。
+        # 機器の機種の仕様は変わらないので、取った仕様を機器ごとに保持する。
         self._models: dict[str, ApplianceModel] = {}
 
     async def appliances(self) -> list[Appliance]:
@@ -44,6 +44,7 @@ class CubleClient:
 
         Raises:
             CubleAuthError: token が無いか、更新できないとき。
+            CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
         """
@@ -61,11 +62,12 @@ class CubleClient:
         Raises:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
             CubleAuthError: token が無いか、更新できないとき。
+            CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
         """
         appliance = await self._cloud_appliance(appliance_id)
-        if appliance.product_code not in self._models:
+        if appliance_id not in self._models:
             models = await self._get(
                 "device/info",
                 response_type=CloudModels,
@@ -77,8 +79,8 @@ class CubleClient:
             if len(models.devices) != 1:
                 msg = f"device/info returned {len(models.devices)} models for {appliance.product_code}"
                 raise CubleApiError(msg)
-            self._models[appliance.product_code] = describe_model(models.devices[0])
-        return self._models[appliance.product_code]
+            self._models[appliance_id] = describe_model(models.devices[0])
+        return self._models[appliance_id]
 
     async def status(self, appliance_id: str) -> ApplianceStatus:
         """
@@ -87,10 +89,15 @@ class CubleClient:
         Raises:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
             CubleAuthError: token が無いか、更新できないとき。
+            CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
         """
-        model = await self.model(appliance_id)
+        # 状態は繰り返し読まれるので、機種の仕様を取った後の機器は、機器の一覧で登録を確かめ直さずに 1 回の要求で読む。
+        # そのため、登録を外した後の機器には CubleApplianceNotFoundError ではなく CubleApiError を送出する。
+        model = self._models.get(appliance_id)
+        if model is None:
+            model = await self.model(appliance_id)
         status = await self._get(
             "device/status",
             response_type=CloudStatus,
@@ -109,6 +116,7 @@ class CubleClient:
         Raises:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
             CubleAuthError: token が無いか、更新できないとき。
+            CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
         """
@@ -166,7 +174,10 @@ class CubleClient:
                 response = await self._http.get(
                     _API_URL + path, params=params, headers=request_headers
                 )
-        except (httpx.HTTPError, TimeoutError) as e:
+        except (httpx.TimeoutException, TimeoutError) as e:
+            msg = f"GET {path} timed out"
+            raise CubleTimeoutError(msg) from e
+        except httpx.HTTPError as e:
             msg = f"GET {path} failed: {e!r}"
             raise CubleApiError(msg) from e
         if response.is_error:
