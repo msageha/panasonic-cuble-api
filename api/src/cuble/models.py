@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
 
 
 class Tokens(BaseModel):
-    """ログインで得て、ファイルに保存する token。"""
+    """ログインか refresh で得た token。"""
 
     access_token: str = Field(description="クラウドの API に送る access token")
     refresh_token: str = Field(

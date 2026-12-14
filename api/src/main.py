@@ -6,12 +6,13 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from api import WebFiles, router
-from cuble.auth import Authenticator, TokenStore
+from cuble.auth import Authenticator
 from cuble.client import CubleClient
 from cuble.errors import (
     CubleApiError,
     CubleApplianceNotFoundError,
     CubleAuthError,
+    CubleLoginDeferredError,
     CubleTimeoutError,
 )
 from cuble.settings import get_settings
@@ -19,11 +20,15 @@ from cuble.settings import get_settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    store = TokenStore(get_settings().token_file)
+    settings = get_settings()
     async with httpx.AsyncClient() as http:
-        app.state.cuble = CubleClient(
-            http=http, auth=Authenticator(http=http, store=store)
+        # 起動時にはログインせず、token が最初に要る要求でログインする。起動のたびにログインすると、
+        # 失敗する ID・パスワードのまま起動し直させる運用 (restart policy・--reload) で失敗が重なり、
+        # Auth0 がアカウントをブロックする。
+        auth = Authenticator(
+            http=http, user_id=settings.user_id, password=settings.password
         )
+        app.state.cuble = CubleClient(http=http, auth=auth)
         yield
 
 
@@ -48,10 +53,21 @@ async def appliance_not_found(
 
 @app.exception_handler(CubleAuthError)
 async def auth_failed(_request: Request, exc: CubleAuthError) -> JSONResponse:
-    # 利用者が直すまで (ログインし直す・token の保存先を書けるようにする) 回復しないので、サーバー側の利用不可として返す。
+    # サーバーの設定 (ID・パスワード) か、ログイン画面が CAPTCHA を求めたことによる失敗で、要求を変えても直らない。
     return JSONResponse(
-        {"detail": f"cannot authenticate to the Panasonic cloud: {exc}"},
+        {"detail": f"cannot log in to the Panasonic cloud: {exc}"},
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+    )
+
+
+@app.exception_handler(CubleLoginDeferredError)
+async def login_deferred(
+    _request: Request, exc: CubleLoginDeferredError
+) -> JSONResponse:
+    return JSONResponse(
+        {"detail": f"cannot log in to the Panasonic cloud for now: {exc}"},
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        headers={"Retry-After": str(exc.retry_after_seconds)},
     )
 
 

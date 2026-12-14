@@ -1,10 +1,10 @@
 # CLAUDE.md
 
-Panasonic のドラム式洗濯機 cuble の状態を読む REST サーバー (FastAPI + pydantic、Python 3.14、uv) と、ブラウザで使う Web UI (`web/`)。洗濯機は LAN に API を開いていないので、公式アプリ「スマホで洗濯」のクラウドの API (`app.wad.apws.panasonic.com/laundry/v5`) から読む。認証は Auth0 の token で、最初のログインは `mise run login` で人がブラウザで行う (ログイン画面が CAPTCHA を求めうるので自動化しない)。
+Panasonic のドラム式洗濯機 cuble の状態を読む REST サーバー (FastAPI + pydantic、Python 3.14、uv) と、ブラウザで使う Web UI (`web/`)。洗濯機は LAN に API を開いていないので、公式アプリ「スマホで洗濯」のクラウドの API (`app.wad.apws.panasonic.com/laundry/v5`) から読む。認証は Auth0 の token で、サーバーがクラウドの API を最初に呼ぶ要求のときと refresh token の失効時に、アカウントのメールアドレスとパスワードでログインして得て、メモリにだけ持つ。
 使い方と endpoint は README.md、コードの構成・ツール・CI・依存の更新・リポジトリ設定は docs/development.md を参照する。
 API サーバーの Python のプロジェクト (`pyproject.toml`・`uv.lock`・`.python-version`・`src/`) は `api/` の下にある。以下でこれらと `.venv` を指すパスは `api/` からの相対パス。
 Web UI (Astro + React、pnpm) は build した静的ファイルを API サーバーが `/static/` で配信する (`/` は `/static/` へ redirect する)。
-Python を扱う mise task (`dev`・`login`・`lint`・`format`・`clean`) は mise が `api/` を作業ディレクトリにして実行する。以下のコマンドはリポジトリのルートから実行する。
+Python を扱う mise task (`dev`・`lint`・`format`・`clean`) は mise が `api/` を作業ディレクトリにして実行する。以下のコマンドはリポジトリのルートから実行する。
 
 ## セットアップと検証
 
@@ -15,7 +15,7 @@ Python を扱う mise task (`dev`・`login`・`lint`・`format`・`clean`) は m
 - `mise run build-web`: Web UI を build して `src/api/static/` (`.gitkeep` 以外は追跡しない) に置く。`mise run dev-web` は `/api` を `mise run dev` の API サーバーへ転送する開発サーバー。
 - テストはまだ無い (`mise run test` の task・pre-push hook・CI の `verify` job も無い)。
 - `mise run pre-commit`: commit 時の hook (dprint・jactionlint・zizmor・hadolint・typos・ruff の整形・lint・gitleaks 等) を全追跡ファイルに実行する (CI の `prek` job と同じ検査。commit-msg の commitlint と、zizmor・jactionlint の online の検査は含まない)。整形の hook はファイルを書き換える。
-- `mise run check-image`: Docker イメージを `panasonic-cuble-api:latest` として build し、read-only・capability なしで起動して `/api/health` と Web UI (HTML と、それが読む JS・CSS と、JS が `"./<name>.js"` で import するファイル) の応答と、HTML が別のサイトのページへの埋め込みを禁じるヘッダ (`frame-ancestors 'none'`) と毎回の検証を求めるヘッダ (`no-cache`)、`_astro/` のファイルが検証なしのキャッシュを許すヘッダ (`immutable`) を返すことを確かめる (CI の `image` job が amd64 / arm64 で同じ task を実行する)。image の build の入力 (`Dockerfile`・`.dockerignore`・`mise.toml`・`mise.lock`・`api/` の依存とソース・`web/`) か、この task を変えたら実行する。Docker を使えない環境では、その変更を含む commit で走った PR の `image` job の結果で確かめ、無ければ未検証と報告する。ランナーは distroless で shell が無いので、中は `docker run --rm --entrypoint python panasonic-cuble-api:latest -c '<code>'` で調べる。
+- `mise run check-image`: Docker イメージを `panasonic-cuble-api:latest` として build し、read-only・capability なしで、ID とパスワードが無ければ起動時に失敗して終了することと、架空の ID とパスワードで起動したときの `/api/health` と Web UI (HTML と、それが読む JS・CSS と、JS が `"./<name>.js"` で import するファイル) の応答と、HTML が別のサイトのページへの埋め込みを禁じるヘッダ (`frame-ancestors 'none'`) と毎回の検証を求めるヘッダ (`no-cache`)、`_astro/` のファイルが検証なしのキャッシュを許すヘッダ (`immutable`) を返すことを確かめる (CI の `image` job が amd64 / arm64 で同じ task を実行する)。image の build の入力 (`Dockerfile`・`.dockerignore`・`mise.toml`・`mise.lock`・`api/` の依存とソース・`web/`) か、この task を変えたら実行する。Docker を使えない環境では、その変更を含む commit で走った PR の `image` job の結果で確かめ、無ければ未検証と報告する。ランナーは distroless で shell が無いので、中は `docker run --rm --entrypoint python panasonic-cuble-api:latest -c '<code>'` で調べる。
 - zizmor・jactionlint の online の検査 (impostor-commit 等) は CI の `prek` job が token 付きで行い、hook は offline の検査だけを行う。`.github/` を変えたら、`ZIZMOR_GITHUB_TOKEN=$(gh auth token) mise exec zizmor -- zizmor --persona auditor --strict-collection .` と `GITHUB_TOKEN=$(gh auth token) mise exec jactionlint shellcheck -- jactionlint --strict-exit --online=strict` で CI と同じ範囲を確かめる。
 - `mise run docs`: `mise.toml` の tasks を変更したあと README のタスク一覧を同期する。
 - git hook: commit 時は整形の hook と lint が走る (対象のファイルが変わったときだけ)。main を checkout しているときの commit は `no-commit-to-branch` hook が止める。commit 時の hook がファイルを書き換えると、その commit は失敗する。書き換えた差分を見直し、stage し直してから commit し直す。
@@ -33,7 +33,7 @@ Python を扱う mise task (`dev`・`login`・`lint`・`format`・`clean`) は m
 - `.gitignore` はホワイトリスト方式。新しいファイルを追跡するときは対応する `!` の行を追記する。
 - ツールは `mise.toml` に exact version で pin し、変更したら `mise lock` で `mise.lock` を追従させる。`Dockerfile` は node・pnpm・uv を `mise.lock` から入れるので、版は `mise.toml` だけで決まる。Python の依存は `pyproject.toml` と `uv.lock` で固定し、`uv run --locked` で実行する。Python 本体の minor は `.python-version` で固定し、Renovate の対象外。
 - Web UI の依存は `web/package.json` と `web/pnpm-lock.yaml` で固定し、`web/pnpm-workspace.yaml` の `minimumReleaseAge` で公開から 7 日未満の版を入れない。
-- Panasonic のアカウントの `USER_ID`・`PASSWORD` は `fnox.toml` に age で暗号化して置き、`mise.toml` の `[env]` や平文のファイルには書かない。扱い方は docs/development.md の「secret」にある。サーバーが使う token は `CUBLE_TOKEN_FILE` (mise ではリポジトリの外の `~/.local/state/panasonic-cuble-api/token.json`) に置き、中身を読んだり出力したりしない。
+- Panasonic のアカウントの `CUBLE_USER_ID`・`CUBLE_PASSWORD` は `fnox.toml` に age で暗号化して置き、`mise.toml` の `[env]` や平文のファイルには書かない。扱い方は docs/development.md の「secret」にある。ログインの失敗が続くと Auth0 がアカウントをブロックするので、ログインを試す回数を必要な分に留める。
 - workflow の `uses:` は commit SHA で固定し、バージョンをコメントで併記する。
 - コメント・ドキュメントは日本語で書き、技術用語・識別子は原語のまま使う。例外メッセージ・ログは英語。
 
