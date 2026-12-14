@@ -12,7 +12,7 @@ const LINK_CLASS =
 
 /**
  * お知らせのリンクは Panasonic のクラウドが返す値なので、http(s) のものだけをリンクにする (javascript: などを開かせない)。
- * 元の文字列ではなく、検査した URL を返す (`https:example.com` のような文字列は、href ではこの画面からの相対パスになる)。
+ * 元の文字列ではなく、検査した URL を返す (`https:example.com` のような文字列は、href ではこの画面の URL を基準に解決され、検査したものと別の URL を指しうる)。
  */
 function safeLink(url: string | null): string | null {
   if (url === null) {
@@ -70,12 +70,17 @@ function plainText(html: string): string {
     .replaceAll(/^\n+|\n+$/gu, "");
 }
 
-interface PageResult {
-  /** 表示する一覧。 */
+/** 表示中のお知らせと、続きを読む位置。 */
+interface NoticeList {
   notices: Notice[];
+  total: number;
   /** 次に読む位置。 */
   nextOffset: number;
   hasMore: boolean;
+}
+
+interface PageResult {
+  list: NoticeList;
   /**
    * 読み込みを始めたボタンにフォーカスが残っていたときに移す先。足した先頭の項目の位置か、見出し。
    * 足せた項目が無くてもボタンが残るなら、ボタンに残す (null)。
@@ -105,25 +110,18 @@ function applyPage(shown: Notice[], page: Notices, offset: number): PageResult {
   } else if (!hasMore) {
     focus = "heading";
   }
-  return { notices: [...shown, ...added], nextOffset, hasMore, focus };
+  return {
+    list: { notices: [...shown, ...added], total: page.total, nextOffset, hasMore },
+    focus,
+  };
 }
 
 /** 総数に届かないまま、クラウドが続きを返さなくなったときに、読めなかった分があることを伝える文。 */
-function shortageMessage({
-  total,
-  hasMore,
-  nextOffset,
-  shown,
-}: {
-  total: number | null;
-  hasMore: boolean;
-  nextOffset: number;
-  shown: number;
-}): string | null {
-  if (total === null || hasMore || nextOffset >= total) {
+function shortageMessage(list: NoticeList): string | null {
+  if (list.hasMore || list.nextOffset >= list.total) {
     return null;
   }
-  return shown === 0
+  return list.notices.length === 0
     ? "お知らせを読み込めませんでした。"
     : "残りのお知らせを読み込めませんでした。";
 }
@@ -180,12 +178,7 @@ function NoticeItem({ notice, focus }: { notice: Notice; focus: boolean }) {
 
 /** アプリの「お知らせ」。PAGE_SIZE 件ずつ読み、続きは利用者が求めたときに読む。 */
 export function NoticesPanel({ applianceId }: { applianceId: string }) {
-  const [notices, setNotices] = useState<Notice[]>([]);
-  // 読み込みの中で、表示中の一覧から重複を除くために読む。一覧を変えるのは load だけで、state と同時に更新する。
-  const shownNotices = useRef<Notice[]>([]);
-  const [total, setTotal] = useState<number | null>(null);
-  const [nextOffset, setNextOffset] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
+  const [list, setList] = useState<NoticeList | null>(null);
   // 「さらに表示」で足した先頭の項目の位置。そこへフォーカスを移す。
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
   // 見出しへフォーカスを移す求め。読み込んだ結果を描いた後に移す (先に移すと、前の件数を読み上げる)。
@@ -198,7 +191,9 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
   const headingId = useId();
 
   const load = useCallback(
-    async (offset: number) => {
+    /** `current` (表示中の一覧。まだ無ければ null) の続きを読む。 */
+    async (current: NoticeList | null) => {
+      const offset = current?.nextOffset ?? 0;
       inFlight.current?.abort();
       const controller = new AbortController();
       inFlight.current = controller;
@@ -212,12 +207,8 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
         if (controller.signal.aborted) {
           return;
         }
-        const result = applyPage(shownNotices.current, page, offset);
-        shownNotices.current = result.notices;
-        setNotices(result.notices);
-        setNextOffset(result.nextOffset);
-        setHasMore(result.hasMore);
-        setTotal(page.total);
+        const result = applyPage(current?.notices ?? [], page, offset);
+        setList(result.list);
         setError(null);
         // 押したボタンにフォーカスが残っているときだけ移す (待つ間に利用者が移した先は奪わない)。
         if (document.activeElement === moreButton.current) {
@@ -244,7 +235,7 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
   );
 
   useEffect(() => {
-    load(0);
+    load(null);
     return () => inFlight.current?.abort();
   }, [load]);
 
@@ -254,11 +245,11 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
     }
   }, [headingFocusRequest]);
 
-  const shortage = shortageMessage({ total, hasMore, nextOffset, shown: notices.length });
-
-  let buttonLabel = `さらに表示 (残り ${Math.max((total ?? 0) - nextOffset, 0)} 件)`;
-  if (error !== null) {
-    buttonLabel = "もう一度読み込む";
+  const shortage = list === null ? null : shortageMessage(list);
+  const hasMore = list?.hasMore === true;
+  let buttonLabel = "もう一度読み込む";
+  if (error === null && list !== null) {
+    buttonLabel = `さらに表示 (残り ${list.total - list.nextOffset} 件)`;
   }
   return (
     <section
@@ -272,18 +263,18 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
         tabIndex={-1}
       >
         お知らせ
-        {total !== null && (
+        {list !== null && (
           <span className="ml-2 font-normal text-slate-500 text-sm dark:text-slate-400">
-            {total} 件
+            {list.total} 件
           </span>
         )}
       </h2>
-      {total === 0 && (
+      {list?.total === 0 && (
         <p className="mt-3 text-slate-600 dark:text-slate-300">お知らせはありません。</p>
       )}
-      {notices.length > 0 && (
+      {list !== null && list.notices.length > 0 && (
         <ul className="mt-1 divide-y divide-slate-200 dark:divide-slate-800">
-          {notices.map((notice, index) => (
+          {list.notices.map((notice, index) => (
             <NoticeItem focus={index === focusIndex} key={notice.id} notice={notice} />
           ))}
         </ul>
@@ -296,7 +287,7 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
       {error === null && shortage !== null && (
         <p className="mt-3 text-slate-600 dark:text-slate-300">{shortage}</p>
       )}
-      {loading && total === null && (
+      {loading && list === null && (
         <p className="mt-3 flex items-center gap-2 text-slate-600 dark:text-slate-300">
           <Spinner /> 読み込んでいます
         </p>
@@ -307,7 +298,7 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
           className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-100 font-medium hover:not-aria-disabled:bg-slate-200 aria-disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-sky-600 dark:bg-slate-800 dark:hover:not-aria-disabled:bg-slate-700"
           onClick={() => {
             if (!loading) {
-              load(nextOffset);
+              load(list);
             }
           }}
           ref={moreButton}

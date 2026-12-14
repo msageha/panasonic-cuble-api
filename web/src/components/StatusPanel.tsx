@@ -192,10 +192,10 @@ export function StatusPanel({ status, updatedAt }: { status: ApplianceStatus; up
       divider: progress.length > 0,
     },
     { label: "チャイルドロック", value: flagText(status.child_lock, "オン", "オフ") },
-    // 本体の「遠隔」ボタンで許可しているとき、公式アプリから操作できる。
+    // 本体の「遠隔」ボタンの設定。電源や通信の状態とは別に返るので、今操作できるかではなく設定として出す。
     {
       label: "スマホからの操作",
-      value: flagText(status.remote_control_allowed, "できる", "できない"),
+      value: flagText(status.remote_control_allowed, "オン", "オフ"),
     },
   ];
   return (

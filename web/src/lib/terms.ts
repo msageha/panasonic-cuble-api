@@ -90,7 +90,7 @@ export function describeError(error: unknown): string {
   }
   switch (error.status) {
     case 0:
-      return "このサーバーにつながりません。しばらくしても直らなければ、サーバーを管理している人に知らせてください。";
+      return "このサーバーから応答がありません。しばらくしても直らなければ、サーバーを管理している人に知らせてください。";
     case HTTP_NOT_FOUND:
       return "この洗濯機が見つかりません。画面を読み込み直してください。";
     case HTTP_BAD_GATEWAY:
