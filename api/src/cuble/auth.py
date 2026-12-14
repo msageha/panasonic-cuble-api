@@ -382,6 +382,17 @@ class Authenticator:
         # 記録されないので、次の要求が間隔を空けずにログインを試し直す。
         return await asyncio.shield(self._update)
 
+    def discard(self, access_token: str) -> None:
+        """
+        クラウドが拒否した access token を、次の access_token() で取り直させる。
+
+        拒否された token が今の token のときだけ捨てる。同時に拒否された要求の一方が先に取り直した token は捨てない。
+        """
+        if self._tokens is not None and self._tokens.access_token == access_token:
+            self._tokens = self._tokens.model_copy(
+                update={"expires_at": datetime.now(UTC)}
+            )
+
     async def _update_tokens(self) -> str:
         try:
             if self._tokens is not None:

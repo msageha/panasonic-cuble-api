@@ -167,6 +167,32 @@ class CubleClient:
         headers: dict[str, str] | None = None,
     ) -> T:
         token = await self._auth.access_token()
+        response = await self._send(path, token=token, params=params, headers=headers)
+        # クラウドは使えない access token を 401 で拒否する。期限の前に使えなくなった token を期限まで
+        # 使い続けないよう、取り直して 1 回だけ送り直す。
+        if response.status_code == httpx.codes.UNAUTHORIZED:
+            self._auth.discard(token)
+            token = await self._auth.access_token()
+            response = await self._send(
+                path, token=token, params=params, headers=headers
+            )
+        if response.is_error:
+            msg = f"GET {path} returned HTTP {response.status_code}: {response.text}"
+            raise CubleApiError(msg)
+        try:
+            return response_type.model_validate_json(response.content)
+        except ValidationError as e:
+            msg = f"GET {path} returned an unexpected body: {e}"
+            raise CubleApiError(msg) from e
+
+    async def _send(
+        self,
+        path: str,
+        *,
+        token: str,
+        params: dict[str, str | int] | None,
+        headers: dict[str, str] | None,
+    ) -> httpx.Response:
         # X-Timestamp が無いと、クラウドは 400 を返す。
         request_headers = {
             "Authorization": f"Bearer {token}",
@@ -175,7 +201,7 @@ class CubleClient:
         }
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
-                response = await self._http.get(
+                return await self._http.get(
                     _API_URL + path, params=params, headers=request_headers
                 )
         except (httpx.TimeoutException, TimeoutError) as e:
@@ -183,14 +209,6 @@ class CubleClient:
             raise CubleTimeoutError(msg) from e
         except httpx.HTTPError as e:
             msg = f"GET {path} failed: {e!r}"
-            raise CubleApiError(msg) from e
-        if response.is_error:
-            msg = f"GET {path} returned HTTP {response.status_code}: {response.text}"
-            raise CubleApiError(msg)
-        try:
-            return response_type.model_validate_json(response.content)
-        except ValidationError as e:
-            msg = f"GET {path} returned an unexpected body: {e}"
             raise CubleApiError(msg) from e
 
 
