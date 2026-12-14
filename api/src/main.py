@@ -3,7 +3,8 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Request, status
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from api import WebFiles, router
 from cuble.auth import Authenticator
@@ -37,6 +38,10 @@ app = FastAPI(
     version="0.1.0",
     description="Panasonic のドラム式洗濯機 cuble の状態を、Panasonic のクラウドから読む API。",
     lifespan=lifespan,
+    # 既定の /docs と /redoc は、版も中身も固定しない CDN の script を API と同じ origin で動かすので使わない。
+    # /docs は下の swagger_ui が返し、web UI のビルドに含めた Swagger UI を読む。
+    docs_url=None,
+    redoc_url=None,
 )
 app.include_router(router)
 
@@ -107,3 +112,15 @@ app.mount("/static", WebFiles())
 @app.get("/", include_in_schema=False)
 async def root() -> RedirectResponse:
     return RedirectResponse("/static/")
+
+
+# FastAPI の既定の /docs と同じく HEAD も受ける。
+@app.api_route("/docs", methods=["GET", "HEAD"], include_in_schema=False)
+async def swagger_ui() -> HTMLResponse:
+    return get_swagger_ui_html(
+        openapi_url="/openapi.json",
+        title=f"{app.title} - Swagger UI",
+        swagger_js_url="/static/swagger-ui/swagger-ui-bundle.js",
+        swagger_css_url="/static/swagger-ui/swagger-ui.css",
+        swagger_favicon_url="/static/favicon.svg",
+    )
