@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { getAppliancesApplianceIdNotices, type Notice, type Notices } from "@/api/generated";
 import { Spinner } from "@/components/Spinner";
+import { noticeBody, safeLink } from "@/lib/noticeBody";
 import { formatDate } from "@/lib/terms";
 
 const PAGE_SIZE = 10;
@@ -9,66 +10,9 @@ const PAGE_SIZE = 10;
 /** 本文を開く・リンク先を開く文字の操作。指で押しやすいよう、高さを 44px 以上にする。 */
 const LINK_CLASS =
   "inline-flex min-h-11 cursor-pointer items-center text-sky-700 underline underline-offset-4 hover:text-sky-900 focus-visible:outline-2 focus-visible:outline-sky-600 dark:text-sky-300 dark:hover:text-sky-100";
-
-/**
- * お知らせのリンクは Panasonic のクラウドが返す値なので、http(s) のものだけをリンクにする (javascript: などを開かせない)。
- * 元の文字列ではなく、検査した URL を返す (`https:example.com` のような文字列は、href ではこの画面の URL を基準に解決され、検査したものと別の URL を指しうる)。
- */
-function safeLink(url: string | null): string | null {
-  if (url === null) {
-    return null;
-  }
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : null;
-  } catch {
-    return null;
-  }
-}
-
-/** HTML の要素のうち、後ろで改行して読ませるもの。 */
-const BLOCK_ELEMENTS =
-  "address, article, aside, blockquote, dd, div, dl, dt, figcaption, figure, footer, h1, h2, h3, h4, h5, h6, header, hr, li, main, nav, ol, p, pre, section, table, tr, ul";
-/** 表のセルは、同じ行の隣のセルと区切る。 */
-const CELL_ELEMENTS = "td, th";
-/** HTML が空白として扱う文字の並び (全角スペースは含まない)。 */
-const HTML_WHITESPACE = /[ \t\n\r\f]+/gu;
-/** 行の端にある HTML の空白。段落の先頭の全角スペース (字下げ) は残す。 */
-const LINE_EDGE_WHITESPACE = /^[ \t]+|[ \t]+$/gu;
-/** 画面に表示されない要素。中身を本文に含めない。 */
-const HIDDEN_ELEMENTS = "script, style, template, noscript";
-
-/**
- * お知らせの本文の HTML をプレーンテキストにする。HTML はクラウドが返す値なので、画面の DOM には入れない
- * (DOMParser で作った文書はスクリプトを実行せず、画像なども読み込まない)。
- */
-function plainText(html: string): string {
-  const document_ = new DOMParser().parseFromString(html, "text/html");
-  // ソースの改行やインデントは、ブラウザでは空白 1 つとして描かれるので、そのとおりにまとめる。
-  // 改行は、下で段落と <br> の位置にだけ入れる。全角スペースは HTML の空白ではないので残す。
-  const walker = document_.createTreeWalker(document_.body, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    node.textContent = (node.textContent ?? "").replaceAll(HTML_WHITESPACE, " ");
-  }
-  for (const hidden of document_.body.querySelectorAll(HIDDEN_ELEMENTS)) {
-    hidden.remove();
-  }
-  for (const cell of document_.body.querySelectorAll(CELL_ELEMENTS)) {
-    cell.append("\t");
-  }
-  for (const br of document_.body.querySelectorAll("br")) {
-    br.replaceWith("\n");
-  }
-  for (const block of document_.body.querySelectorAll(BLOCK_ELEMENTS)) {
-    block.append("\n");
-  }
-  return (document_.body.textContent ?? "")
-    .split("\n")
-    .map((line) => line.replaceAll(LINE_EDGE_WHITESPACE, ""))
-    .join("\n")
-    .replaceAll(/\n{3,}/gu, "\n\n")
-    .replaceAll(/^\n+|\n+$/gu, "");
-}
+/** 本文の文中のリンク。長い URL がそのまま文字になっていることが多いので、どこでも折り返す。 */
+const INLINE_LINK_CLASS =
+  "break-all text-sky-700 underline underline-offset-4 hover:text-sky-900 focus-visible:outline-2 focus-visible:outline-sky-600 dark:text-sky-300 dark:hover:text-sky-100";
 
 /** 表示中のお知らせと、続きを読む位置。 */
 interface NoticeList {
@@ -135,7 +79,7 @@ function NoticeItem({ notice, focus }: { notice: Notice; focus: boolean }) {
     }
   }, [focus]);
   const link = safeLink(notice.link_url);
-  const body = notice.content_html === null ? "" : plainText(notice.content_html);
+  const body = notice.content_html === null ? [] : noticeBody(notice.content_html);
   const published = notice.published_at === null ? null : formatDate(new Date(notice.published_at));
   const hasSummary = notice.summary !== "";
   const headline = hasSummary ? notice.summary : notice.title;
@@ -154,14 +98,29 @@ function NoticeItem({ notice, focus }: { notice: Notice; focus: boolean }) {
         </p>
       )}
       <p className="mt-0.5 font-medium text-lg">{headline}</p>
-      {body !== "" && (
+      {body.length > 0 && (
         <details className="group">
           <summary className={LINK_CLASS}>
             <span className="group-open:hidden">本文を読む</span>
             <span className="hidden group-open:inline">本文を閉じる</span>
           </summary>
           <p className="mt-1 whitespace-pre-line break-words text-slate-700 leading-relaxed dark:text-slate-200">
-            {body}
+            {body.map((part) =>
+              part.href === null ? (
+                <span key={part.start}>{part.text}</span>
+              ) : (
+                <a
+                  className={INLINE_LINK_CLASS}
+                  href={part.href}
+                  key={part.start}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                >
+                  {part.text}
+                  <span className="sr-only"> (新しいタブで開きます)</span>
+                </a>
+              ),
+            )}
           </p>
         </details>
       )}
