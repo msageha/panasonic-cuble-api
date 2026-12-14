@@ -2,14 +2,16 @@
 
 [![CI](https://github.com/msageha/panasonic-cuble-api/actions/workflows/ci.yaml/badge.svg?event=pull_request)](https://github.com/msageha/panasonic-cuble-api/actions/workflows/ci.yaml)
 
-Panasonic のドラム式洗濯機 **cuble** を HTTP で監視・操作する REST サーバーと、ブラウザで使う web UI です。
-今は骨格だけで、サーバーが応答できるかを返す `GET /api/health` と、その結果を表示する web UI があります。洗濯機との通信は未実装です。
+Panasonic のドラム式洗濯機 **cuble** の状態 (運転の状態・工程・コース・残り時間・扉・洗剤の残量など) を HTTP で読む REST サーバーと、ブラウザで使う web UI です。洗濯機の状態を変える操作はできません。
+
+洗濯機は LAN に API を開いておらず、Panasonic のクラウドとだけ通信します。このサーバーは、公式アプリ「スマホで洗濯」が使うクラウドの API から、アプリと同じ Panasonic のアカウント (CLUB Panasonic) で状態を読みます。洗濯機を「スマホで洗濯」アプリに登録してあることが前提です。
 
 ```mermaid
 flowchart LR
     browser["ブラウザ (web UI)"] -- "HTTP /static/*・/api/*" --> server["このサーバー"]
     client["クライアント<br>(curl・Home Assistant など)"] -- "HTTP /api/*" --> server
-    server -. 未実装 .-> unit["cuble"]
+    server -- HTTPS --> cloud["Panasonic のクラウド"]
+    unit["cuble"] -- 状態 --> cloud
 ```
 
 ## 起動
@@ -21,6 +23,22 @@ mise trust     # 初回だけ。このディレクトリの mise.toml を信頼�
 mise install   # ツールと Python・web UI の依存を入れ、git hooks を登録する
 ```
 
+### ログイン
+
+サーバーを起動する前に、1 回だけブラウザで Panasonic のアカウントにログインします。ログイン画面は CAPTCHA を求めることがあるので、サーバーが ID とパスワードで自動でログインすることはできません。
+
+```sh
+mise run login
+```
+
+表示された URL を、開発者ツールの Console を開いたブラウザで開いてログインします。ログインの後、ブラウザは公式アプリ向けの `auth0://` の URL を開けずに止まり、Console にその URL が出ます (Chrome では `Failed to launch 'auth0://...?code=...&state=...'`)。その行をそのまま貼り付けます。
+
+token は環境変数 `CUBLE_TOKEN_FILE` のファイル (mise では `~/.local/state/panasonic-cuble-api/token.json`) に保存します。サーバーは起動時にこの変数を必須とし、access token の期限が近づくと refresh token で取り直して、同じファイルに書き戻します。refresh token が失効したときや、ファイルが無いときは、API が 503 を返すので、`mise run login` をやり直します。
+
+`mise run run-image` は、このファイルのディレクトリをコンテナの `/data` に書き込める形で mount し、`mise run login` を実行したユーザーの UID・GID でコンテナを動かします。ほかの方法でコンテナを動かすときも、token のファイルを所有するユーザーで動かしてください (ファイルの権限は 0600 です)。
+
+### サーバーの起動
+
 | 起動方法                          | コマンド                                     | アクセスできる範囲                            |
 | --------------------------------- | -------------------------------------------- | --------------------------------------------- |
 | ソースから (ソースの変更で再起動) | `mise run build-web` の後に `mise run dev`   | 起動したマシンだけ (`127.0.0.1`)              |
@@ -28,17 +46,63 @@ mise install   # ツールと Python・web UI の依存を入れ、git hooks を
 
 起動したら http://127.0.0.1:8000/ で web UI を開けます。http://127.0.0.1:8000/docs (Swagger UI) では全 endpoint を試せます。Swagger UI の画面は jsDelivr (CDN) から読み込むので、ブラウザがインターネットに出られる必要があります。
 
+### endpoint
+
+| endpoint                                     | 返すもの                                                          |
+| -------------------------------------------- | ----------------------------------------------------------------- |
+| `GET /api/health`                            | サーバーが応答できること (クラウドには問い合わせない)             |
+| `GET /api/appliances`                        | アカウントに登録した洗濯機の一覧 (ID・名前・品番・購入情報・機能) |
+| `GET /api/appliances/{appliance_id}/status`  | 今の状態の要約と、機器が返したすべての property の値と意味        |
+| `GET /api/appliances/{appliance_id}/model`   | 機種の仕様 (扱う property と、その値の意味)                       |
+| `GET /api/appliances/{appliance_id}/notices` | アプリの「お知らせ」(`offset`・`limit` で範囲を指定する)          |
+
+`appliance_id` は `/`・`+`・`=` を含みうるので、パスに入れるときは URL encode します。
+
 ```sh
-curl http://127.0.0.1:8000/api/health
+curl -s http://127.0.0.1:8000/api/appliances   # appliance_id を確かめる
+curl -s "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/status"
 ```
 
+`status` の要約の例 (乾燥の運転中。`properties` は省略):
+
 ```json
-{ "status": "ok" }
+{
+  "state": "running",
+  "stage": "運転中・乾燥・送風工程",
+  "progress": "乾燥中",
+  "course_code": "A1",
+  "course": "おまかせ",
+  "course_kind": "drying",
+  "remaining_minutes": 58,
+  "washing_remaining_minutes": 58,
+  "drying_remaining_minutes": 58,
+  "step_remaining_minutes": 58,
+  "door_open": false,
+  "remote_control_allowed": false,
+  "child_lock": false,
+  "error_code": null,
+  "reservation_start_in_minutes": null,
+  "reservation_finish_in_minutes": null,
+  "detergent": {
+    "mode": "標準",
+    "brand": "アタックゼロ\nジドウトウニュウ",
+    "tank_low": false
+  },
+  "softener": {
+    "mode": "標準",
+    "brand": "ハミング ショウ\nシュウ ジドウ",
+    "tank_low": false
+  }
+}
 ```
+
+`state` は `off`・`unavailable`・`error`・`running`・`paused`・`finished`・`reserved`・`waiting`・`unknown` のいずれかです。`properties` には、機器が返した ECHONET Lite 形式の property (番号・名前・16 進の値・値の意味) がすべて入ります。名前と値の意味は、クラウドが返す機種の仕様から引くので、仕様に無い property では `null` です。
+
+クラウドの API がエラーを返したときや、つながらないときは 502、期限までに応答しないときは 504 を返します。
 
 ## 注意
 
-- 認証はありません。Docker で起動したこのサーバーは、LAN 内の誰でも呼び出せます。LAN の外に公開するときは、認証を持つ reverse proxy を手前に置き、このサーバーの port には proxy からしか届かないようにしてください。web UI は `/static/` と `/api/` をホストの直下に置く前提なので、proxy ではパスを前置せずに公開してください。
+- 認証はありません。Docker で起動したこのサーバーは、LAN 内の誰でも呼び出せ、洗濯機の状態と、アプリで登録した購入情報・届いたお知らせを読めます。LAN の外に公開するときは、認証を持つ reverse proxy を手前に置き、このサーバーの port には proxy からしか届かないようにしてください。web UI は `/static/` と `/api/` をホストの直下に置く前提なので、proxy ではパスを前置せずに公開してください。
 
 ## 開発
 
@@ -146,6 +210,12 @@ API の Python の lint と整形 (ruff)、モジュール間の依存の向き 
 
 web UI の型 (astro check)、lint と整形 (biome) を検査する
 
+## `login`
+
+- **Usage:** `login`
+
+ブラウザで Panasonic のアカウントにログインし、API サーバーが使う token を CUBLE_TOKEN_FILE に保存する
+
 ## `openapi-client`
 
 - Depends: install-web
@@ -166,6 +236,6 @@ API の OpenAPI から、web UI が API を呼ぶ関数と型 (web/src/api/gener
 
 - **Usage:** `run-image`
 
-Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する
+Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する。CUBLE_TOKEN_FILE のディレクトリを mount する
 <!-- /mise-tasks -->
 <!-- dprint-ignore-end -->

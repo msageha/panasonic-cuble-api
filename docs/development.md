@@ -12,7 +12,14 @@ api/
   uv.lock
   .python-version
   src/
-    cuble/       洗濯機との通信を扱うクライアント (FastAPI に依存しない。未実装)
+    cuble/       Panasonic のクラウドから洗濯機の情報を読むクライアント (FastAPI に依存しない)
+      auth.py      Auth0 でのログイン・token の更新と保存
+      client.py    クラウドの API の呼び出し
+      status.py    property の値の解読と運転の状態の判定
+      models.py    クラウドとやりとりするデータと、このサーバーが返す形
+      login.py     mise run login の CLI
+      settings.py  環境変数 (CUBLE_TOKEN_FILE)
+      errors.py    例外 (main.py が HTTP status に変換する)
     api/         FastAPI 層
       routes.py    endpoint
       web.py       web UI のビルド結果 (static/) の配信
@@ -130,7 +137,9 @@ GITHUB_TOKEN=$(gh auth token) mise exec jactionlint shellcheck -- jactionlint --
 
 ## secret
 
-洗濯機との通信に使う Panasonic のアカウントの `USER_ID`・`PASSWORD` は、[fnox](https://fnox.jdx.dev/) の設定 `fnox.toml` に [age](https://age-encryption.org/) で暗号化して置いています。暗号化には `fnox.toml` の `recipients` の公開鍵を使い、復号には 1Password の `Private` vault にある `age-identity` の秘密鍵を使います。公開リポジトリに置いても、その秘密鍵を持つ人しか復号できません。今のアプリはこの 2 つをまだ読みません。
+Panasonic のアカウントの `USER_ID`・`PASSWORD` は、[fnox](https://fnox.jdx.dev/) の設定 `fnox.toml` に [age](https://age-encryption.org/) で暗号化して置いています。暗号化には `fnox.toml` の `recipients` の公開鍵を使い、復号には 1Password の `Private` vault にある `age-identity` の秘密鍵を使います。公開リポジトリに置いても、その秘密鍵を持つ人しか復号できません。
+
+サーバーはこの 2 つを使いません。クラウドのログイン画面は、ID とパスワードをプログラムから送ると CAPTCHA を求めて拒否するので、token は `mise run login` でブラウザから得て、`CUBLE_TOKEN_FILE` のファイル (リポジトリの外) に保存します。このファイルは refresh token を含むので、所有者だけが読める権限 (0600) で書きます。
 
 復号には、1Password CLI (`op`) が `PATH` にあり、`Private` vault を読めるアカウントでサインインしていることが要ります (`mise install` は `op` を入れません)。
 
