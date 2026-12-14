@@ -43,7 +43,8 @@ class CubleClient:
         アカウントに登録した機器を返す。
 
         Raises:
-            CubleAuthError: token が無いか、更新できないとき。
+            CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
+            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -61,7 +62,8 @@ class CubleClient:
 
         Raises:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
-            CubleAuthError: token が無いか、更新できないとき。
+            CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
+            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -88,7 +90,8 @@ class CubleClient:
 
         Raises:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
-            CubleAuthError: token が無いか、更新できないとき。
+            CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
+            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -115,7 +118,8 @@ class CubleClient:
 
         Raises:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
-            CubleAuthError: token が無いか、更新できないとき。
+            CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
+            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 

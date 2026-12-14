@@ -138,7 +138,7 @@ GITHUB_TOKEN=$(gh auth token) mise exec jactionlint shellcheck -- jactionlint --
 
 Panasonic のアカウントのメールアドレス `CUBLE_USER_ID` とパスワード `CUBLE_PASSWORD` は、[fnox](https://fnox.jdx.dev/) の設定 `fnox.toml` に [age](https://age-encryption.org/) で暗号化して置いています。暗号化には `fnox.toml` の `recipients` の公開鍵を使い、復号には 1Password の `Private` vault にある `age-identity` の秘密鍵を使います。公開リポジトリに置いても、その秘密鍵を持つ人しか復号できません。
 
-サーバーは起動時と refresh token の失効時に、この 2 つでログインします。`mise run dev`・`mise run run-image` は `fnox exec` で環境変数として渡します。
+サーバーは、クラウドの API を最初に呼ぶ要求のときと refresh token の失効時に、この 2 つでログインします。`mise run dev`・`mise run run-image` は `fnox exec` で環境変数として渡します。
 
 ログインの要求は、ブラウザの User-Agent を付けて送ります。Auth0 の Bot Detection は、httpx の既定の User-Agent からのログインに CAPTCHA を求めて拒否します。ブラウザの User-Agent でも、Auth0 が危険と判定すれば CAPTCHA を求め、ログインは失敗します。
 
@@ -180,7 +180,7 @@ Panasonic のアカウントのメールアドレス `CUBLE_USER_ID` とパス�
 - `prek`: `mise run pre-commit` で全ファイルに commit 時の hook (commit message と `no-commit-to-branch` を除く) を実行し、zizmor と jactionlint を online の検査込みで実行します。`lint` hook は `uv run --locked` で動くため、`api/uv.lock` と `api/pyproject.toml` の不整合もここで失敗します。
 - `gitleaks / gitleaks`: コミット履歴全体のシークレットスキャン (`reusable-gitleaks.yaml`)。
 - `pr-title / pr-title`: PR タイトルと、squash merge で付く ` (#<番号>)` を足したタイトルを、`.config/commitlint.config.mjs` の規則で検査します (`reusable-pr-title.yaml`)。
-- `image (amd64)` / `image (arm64)`: 各 arch の runner で `mise run check-image` を実行し、Docker イメージを build して read-only・capability なしで、ID とパスワードが無ければ起動に失敗することと、起動時のログインを外して起動したときに `/api/health` と web UI (`/static/`) が応答することを確かめます (CI には Panasonic のアカウントを渡さないため)。
+- `image (amd64)` / `image (arm64)`: 各 arch の runner で `mise run check-image` を実行し、Docker イメージを build して read-only・capability なしで、ID とパスワードが無ければ起動に失敗することと、架空の ID とパスワードで起動したときに `/api/health` と web UI (`/static/`) が応答することを確かめます (CI には Panasonic のアカウントを渡さず、これらの endpoint はログインしないため)。
 
 main への push では実行しません (main は PR 必須で、変更は PR の CI で検証してから merge されます)。workflow の外部依存 (`uses:`) は commit SHA で固定し、バージョンをコメントで併記します。CI が使う mise 本体の版は、各 job の `jdx/mise-action` の `version` (と reusable workflow の `mise-version`) で固定し、直前の `# renovate: depName=jdx/mise` を目印に Renovate が更新します。mise は `mise.toml` の `[tool_config] locked = true` により、`mise.lock` に無い版を入れません。
 

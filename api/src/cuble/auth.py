@@ -1,26 +1,32 @@
 """
 Panasonic のアカウント (CLUB Panasonic) の Auth0 での認証。
 
-公式アプリ「スマホで洗濯」の Auth0 client として、ログイン画面と同じ要求で ID とパスワードを送り、
-Authorization Code + PKCE で token を得る。以後は refresh token で access token を更新し、
-refresh token が拒否されたらログインし直す。token はメモリにだけ持つ。
+公式アプリ「スマホで洗濯」の Auth0 client として、token が最初に要るときに、ログイン画面と同じ要求で
+ID とパスワードを送り、Authorization Code + PKCE で token を得る。以後は refresh token で access token を
+更新し、refresh token が拒否されたらログインし直す。token はメモリにだけ持つ。
 """
 
 import asyncio
 import base64
 import hashlib
+import math
 import re
 import secrets
 import time
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
-from typing import Self, override
+from typing import override
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 
 import httpx
-from pydantic import BaseModel, SecretStr, ValidationError
+from pydantic import BaseModel, Field, SecretStr, ValidationError
 
-from cuble.errors import CubleApiError, CubleAuthError, CubleTimeoutError
+from cuble.errors import (
+    CubleApiError,
+    CubleAuthError,
+    CubleLoginDeferredError,
+    CubleTimeoutError,
+)
 from cuble.models import TokenResponse, Tokens
 
 _CLIENT_ID = "2wSeRcOi0MoAv5ByV1tSUusr5VW3CP4v"
@@ -47,7 +53,7 @@ REQUEST_TIMEOUT_SECONDS = 30
 # ほかの要求の更新を待つ上限。更新は refresh・ログイン・code の交換の 3 段で、それぞれを
 # REQUEST_TIMEOUT_SECONDS で区切るので、その合計を待つ。
 _LOCK_WAIT_SECONDS = REQUEST_TIMEOUT_SECONDS * 3
-# ログインし直しが一時的な理由 (429・通信の失敗等) で失敗したら、次に試すまでこの間隔を空け、
+# ログインが一時的な理由 (429・通信の失敗等) で失敗したら、次に試すまでこの間隔を空け、
 # 失敗が続くたびに倍にして上限で止める。要求のたびに試すと、アクセスが集中したときにログインが
 # Auth0 へ繰り返し飛び、試行の制限を長引かせたり、アカウントのブロックにつながったりする。
 _LOGIN_RETRY_INITIAL_SECONDS = 60.0
@@ -61,9 +67,9 @@ _REFRESH_MARGIN = timedelta(minutes=5)
 class _LoginPageConfig(BaseModel):
     """ログイン画面が auth0.js に渡す設定のうち、ID とパスワードの送信に要る値。"""
 
-    auth0Tenant: str  # noqa: N815 - ログイン画面の JSON の名前
+    tenant: str = Field(alias="auth0Tenant")
     # state・_csrf など、認可の要求に結び付けて送り返す値。
-    internalOptions: dict[str, str]  # noqa: N815 - ログイン画面の JSON の名前
+    internal_options: dict[str, str] = Field(alias="internalOptions")
 
 
 class _CallbackFormParser(HTMLParser):
@@ -95,7 +101,7 @@ class _CallbackFormParser(HTMLParser):
             self._in_form = False
 
 
-async def _login(*, user_id: str, password: SecretStr) -> Tokens:
+async def _password_login(*, user_id: str, password: SecretStr) -> Tokens:
     """
     ログイン画面と同じ要求で ID とパスワードを送り、token を得る。
 
@@ -139,8 +145,9 @@ async def _login(*, user_id: str, password: SecretStr) -> Tokens:
         if "code" not in callback:
             error = _error_code(callback.get("error", [None])[0])
             msg = f"Auth0 returned no authorization code ({error})"
-            # RFC 6749 の 4.1.2.1 で、この 2 つは Auth0 側の一時的な障害を表す。
-            if error in {"server_error", "temporarily_unavailable"}:
+            # RFC 6749 の 4.1.2.1 で、server_error と temporarily_unavailable は Auth0 側の一時的な障害を表す。
+            # エラーコードの無い応答は、ログインの拒否とは判断できない。
+            if error is None or error in {"server_error", "temporarily_unavailable"}:
                 raise CubleApiError(msg)
             raise CubleAuthError(msg)
         # ID とパスワードは受け付けられているので、ここからの失敗はログインの拒否として扱わない。
@@ -178,10 +185,10 @@ async def _submit_credentials(
             response = await http.post(
                 f"{_AUTH0_URL}/usernamepassword/login",
                 json={
-                    **config.internalOptions,
+                    **config.internal_options,
                     "client_id": _CLIENT_ID,
                     "redirect_uri": _REDIRECT_URI,
-                    "tenant": config.auth0Tenant,
+                    "tenant": config.tenant,
                     "connection": _CONNECTION,
                     "username": user_id,
                     "password": password.get_secret_value(),
@@ -328,54 +335,36 @@ def _tokens(response: TokenResponse, *, refresh_token: str) -> Tokens:
 
 
 class Authenticator:
-    """ログインで得た token をメモリに持ち、有効な access token を返す。"""
+    """ID とパスワードでログインして得た token をメモリに持ち、有効な access token を返す。"""
 
     def __init__(
-        self,
-        *,
-        http: httpx.AsyncClient,
-        user_id: str,
-        password: SecretStr,
-        tokens: Tokens,
+        self, *, http: httpx.AsyncClient, user_id: str, password: SecretStr
     ) -> None:
         self._http = http
         self._user_id = user_id
         self._password = password
-        self._tokens = tokens
-        # Auth0 がログインし直しを拒否した理由。失敗が続くと Auth0 がアカウントをブロックするので、
+        # ログインするまでと、refresh token が拒否された後は None。
+        self._tokens: Tokens | None = None
+        # Auth0 がログインを拒否した理由。失敗が続くと Auth0 がアカウントをブロックするので、
         # 一度拒否されたら、再起動 (ID・パスワードを直した後) まで Auth0 に要求を送らずに同じ失敗を返す。
         self._login_rejection: str | None = None
-        # 一時的な理由でログインし直しに失敗した後、次に試してよい時刻 (time.monotonic) と、その次の間隔。
+        # 一時的な理由でログインに失敗した後、次に試してよい時刻 (time.monotonic) と、その次の間隔。
         self._login_retry_at: float | None = None
         self._login_retry_interval = _LOGIN_RETRY_INITIAL_SECONDS
         # 同時の要求が並んで refresh すると、rotation された refresh token の一方が無効になる。
         self._lock = asyncio.Lock()
 
-    @classmethod
-    async def login(
-        cls, *, http: httpx.AsyncClient, user_id: str, password: SecretStr
-    ) -> Self:
-        """
-        ログインし、得た token を持つ Authenticator を返す。
-
-        Raises:
-            CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleTimeoutError: Auth0 が期限までに応答しないとき。
-            CubleApiError: Auth0 と通信できないか、応答を解釈できないとき。
-
-        """
-        tokens = await _login(user_id=user_id, password=password)
-        return cls(http=http, user_id=user_id, password=password, tokens=tokens)
-
     async def access_token(self) -> str:
         """
-        有効な access token を返す。期限が近ければ refresh token で更新し、それが拒否されたらログインし直す。
+        有効な access token を返す。
+
+        token が無ければログインし、期限が近ければ refresh token で更新し、それが拒否されたらログインし直す。
 
         Raises:
-            CubleAuthError: ログインし直しても、Auth0 が拒否したとき (以後は再起動まで同じ失敗を返す)。
+            CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき (以後は再起動まで同じ失敗を返す)。
+            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間 (Auth0 に要求を送らない)。
             CubleTimeoutError: Auth0 が期限までに応答しないとき。
-            CubleApiError: Auth0 と通信できないか、応答を解釈できないとき。ログインし直しが一時的な理由で
-                失敗した後、次に試すまでの間 (Auth0 に要求を送らない) を含む。
+            CubleApiError: Auth0 と通信できないか、応答を解釈できないとき。
 
         """
         # ほかの要求が token を更新し終えるのを待つ時間を区切る。更新そのものは、Auth0 への要求の
@@ -387,40 +376,44 @@ class Authenticator:
             msg = "timed out waiting for another request to refresh the access token"
             raise CubleApiError(msg) from e
         try:
-            if self._login_rejection is not None:
-                raise CubleAuthError(self._login_rejection)
-            if datetime.now(UTC) >= self._tokens.expires_at - _REFRESH_MARGIN:
-                self._tokens = await self._refresh()
+            if (
+                self._tokens is not None
+                and datetime.now(UTC) >= self._tokens.expires_at - _REFRESH_MARGIN
+            ):
+                self._tokens = await self._refresh(self._tokens)
+            if self._tokens is None:
+                self._tokens = await self._log_in()
             return self._tokens.access_token
         finally:
             self._lock.release()
 
-    async def _refresh(self) -> Tokens:
-        # ログインし直しを待っている間は、refresh token が拒否済みなので送らない。
-        if self._login_retry_at is not None:
-            return await self._login_again()
+    async def _refresh(self, tokens: Tokens) -> Tokens | None:
+        """refresh token で token を更新する。Auth0 が refresh token を拒否したら None を返す。"""
         try:
             response = await _request_token(
                 self._http,
                 form={
                     "grant_type": "refresh_token",
                     "client_id": _CLIENT_ID,
-                    "refresh_token": self._tokens.refresh_token,
+                    "refresh_token": tokens.refresh_token,
                 },
             )
         except CubleAuthError:
             # refresh token が失効したか取り消された。
-            return await self._login_again()
-        return _tokens(response, refresh_token=self._tokens.refresh_token)
+            return None
+        return _tokens(response, refresh_token=tokens.refresh_token)
 
-    async def _login_again(self) -> Tokens:
+    async def _log_in(self) -> Tokens:
+        if self._login_rejection is not None:
+            raise CubleAuthError(self._login_rejection)
         if self._login_retry_at is not None:
             wait = self._login_retry_at - time.monotonic()
             if wait > 0:
-                msg = f"logging in again failed recently; the next attempt is in {wait:.0f} seconds"
-                raise CubleApiError(msg)
+                raise CubleLoginDeferredError(retry_after_seconds=math.ceil(wait))
         try:
-            tokens = await _login(user_id=self._user_id, password=self._password)
+            tokens = await _password_login(
+                user_id=self._user_id, password=self._password
+            )
         except CubleAuthError as e:
             self._login_rejection = str(e)
             raise

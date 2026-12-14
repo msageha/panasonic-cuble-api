@@ -13,10 +13,13 @@ _APPLIANCE = "/appliances/{appliance_id:path}"
 # main の exception handler が cuble の例外から変換する status。
 _CLOUD_ERRORS: dict[int | str, dict[str, Any]] = {
     500: {
-        "description": "refresh token が失効し、ログインし直そうとしたが、Auth0 が ID とパスワードを拒否したか CAPTCHA を求めた (以後はサーバーを起動し直すまで同じ)"
+        "description": "Auth0 がログインで ID とパスワードを拒否したか、CAPTCHA を求めた (以後はサーバーを起動し直すまで同じ)"
     },
     502: {
-        "description": "Panasonic のクラウドか Auth0 とつながらないか、エラーを返したか、応答を解釈できない。または、ログインし直しが一時的な理由で失敗した後、次に試すまでの間"
+        "description": "Panasonic のクラウドか Auth0 とつながらないか、エラーを返したか、応答を解釈できない"
+    },
+    503: {
+        "description": "ログインが一時的な理由で失敗した後、次に試すまでの間 (`Retry-After` の秒数の後に試し直せる)"
     },
     504: {"description": "Panasonic のクラウドか Auth0 が期限までに応答しない"},
 }

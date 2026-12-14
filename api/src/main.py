@@ -12,6 +12,7 @@ from cuble.errors import (
     CubleApiError,
     CubleApplianceNotFoundError,
     CubleAuthError,
+    CubleLoginDeferredError,
     CubleTimeoutError,
 )
 from cuble.settings import get_settings
@@ -21,8 +22,10 @@ from cuble.settings import get_settings
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     settings = get_settings()
     async with httpx.AsyncClient() as http:
-        # ログインできなければ、例外で起動を失敗させる (uvicorn はエラーを出して終了する)。
-        auth = await Authenticator.login(
+        # 起動時にはログインせず、token が最初に要る要求でログインする。起動のたびにログインすると、
+        # 失敗する ID・パスワードのまま起動し直させる運用 (restart policy・--reload) で失敗が重なり、
+        # Auth0 がアカウントをブロックする。
+        auth = Authenticator(
             http=http, user_id=settings.user_id, password=settings.password
         )
         app.state.cuble = CubleClient(http=http, auth=auth)
@@ -54,6 +57,17 @@ async def auth_failed(_request: Request, exc: CubleAuthError) -> JSONResponse:
     return JSONResponse(
         {"detail": f"cannot log in to the Panasonic cloud: {exc}"},
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+    )
+
+
+@app.exception_handler(CubleLoginDeferredError)
+async def login_deferred(
+    _request: Request, exc: CubleLoginDeferredError
+) -> JSONResponse:
+    return JSONResponse(
+        {"detail": f"cannot log in to the Panasonic cloud for now: {exc}"},
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        headers={"Retry-After": str(exc.retry_after_seconds)},
     )
 
 

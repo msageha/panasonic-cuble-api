@@ -8,7 +8,7 @@ dependencies = [
   "fastapi>=0.128.2",
   "uvicorn[standard]>=0.50.2",
   # 下限は Python 3.14 に対応した版。
-  "pydantic[email]>=2.12",
+  "pydantic>=2.12",
   "httpx>=0.28",
   "pydantic-settings>=2.12",
 ]

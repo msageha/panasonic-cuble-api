@@ -25,7 +25,7 @@ pnpm = "12.27.0"
 [tasks.dev]
 description = "API の開発サーバーを http://127.0.0.1:8000 で起動する。ソースを変えると自動で再起動する"
 dir = "{{config_root}}/api"
-# 起動時に Panasonic のアカウントにログインするので、fnox.toml の ID とパスワードを環境変数で渡す。
+# サーバーが Panasonic のアカウントにログインするので、fnox.toml の ID とパスワードを環境変数で渡す。
 run = "fnox exec -- uv run --locked uvicorn main:app --reload --app-dir src --host 127.0.0.1 --port 8000"
 
 [tasks.lint]
@@ -140,7 +140,7 @@ run = "docker build -t panasonic-cuble-api:latest ."
 [tasks.run-image]
 description = "Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する"
 depends = ["build-image"]
-# 起動時に Panasonic のアカウントにログインするので、fnox.toml の ID とパスワードを環境変数で渡す。
+# サーバーが Panasonic のアカウントにログインするので、fnox.toml の ID とパスワードを環境変数で渡す。
 # -e に値を書かず、fnox exec が設定した環境変数から渡す (値をコマンドラインに載せない)。
 run = """
 fnox exec -- docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -p 8000:8000 \\
@@ -166,16 +166,11 @@ if ! printf '%s\n' "$output" | grep -q 'Application startup failed' \\
   echo "the server did not fail at startup for the missing CUBLE_USER_ID and CUBLE_PASSWORD" >&2
   exit 1
 fi
-# サーバーは起動時に Panasonic のアカウントにログインし、ここでは ID とパスワードを渡せないので、
-# 起動時の処理 (lifespan) だけを空にして、イメージの中の uvicorn と app で配信を確かめる。
+# サーバーはクラウドの API を呼ぶ要求が来るまでログインしないので、架空の ID とパスワードで起動し、
+# クラウドを使わない /api/health と web UI だけを確かめる。
 container=$(docker create --read-only --cap-drop ALL --security-opt no-new-privileges \\
-  -p 127.0.0.1::8000 --entrypoint python panasonic-cuble-api:latest -c '
-import contextlib
-import uvicorn
-from main import app
-app.router.lifespan_context = lambda _app: contextlib.nullcontext()
-uvicorn.run(app, host="0.0.0.0", port=8000)
-')
+  -e CUBLE_USER_ID=check-image@example.invalid -e CUBLE_PASSWORD=check-image \\
+  -p 127.0.0.1::8000 panasonic-cuble-api:latest)
 # 失敗したときは (起動直後に終了して docker port が失敗した場合も) container のログを出してから片付ける
 trap 'rc=$?; [ "$rc" -eq 0 ] || docker logs "$container"; docker rm -f "$container" >/dev/null; rm -f "$body"; exit "$rc"' EXIT
 trap 'exit 130' INT TERM
