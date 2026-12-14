@@ -8,19 +8,19 @@ import { Alerts, StatusPanel, SupplyPanel } from "@/components/StatusPanel";
 import { useApplianceStatus } from "@/components/useApplianceStatus";
 import { describeError, formatMinutes, STATE_LABELS } from "@/lib/terms";
 
-const ROUND_BUTTON_CLASS =
-  "flex size-11 shrink-0 items-center justify-center rounded-full bg-white text-slate-600 shadow-sm hover:not-aria-disabled:bg-slate-100 aria-disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-sky-600 dark:bg-slate-900 dark:text-slate-300 dark:hover:not-aria-disabled:bg-slate-800";
+const REFRESH_BUTTON_CLASS =
+  "flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-white px-4 font-medium text-slate-700 shadow-sm hover:not-aria-disabled:bg-slate-100 aria-disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-sky-600 dark:bg-slate-900 dark:text-slate-300 dark:hover:not-aria-disabled:bg-slate-800";
 
 function ErrorMessage({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div
-      className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-100 px-4 py-3 text-red-900 text-sm dark:bg-red-950 dark:text-red-200"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-100 px-4 py-3 text-red-900 dark:bg-red-950 dark:text-red-200"
       role="alert"
     >
-      <p>{message}</p>
+      <p className="whitespace-pre-line">{message}</p>
       {onRetry !== undefined && (
         <button
-          className="rounded-lg bg-white/70 px-3 py-1.5 font-medium hover:bg-white focus-visible:outline-2 focus-visible:outline-red-700 dark:bg-red-900 dark:hover:bg-red-800"
+          className="min-h-11 rounded-lg bg-white/70 px-4 font-medium hover:bg-white focus-visible:outline-2 focus-visible:outline-red-700 dark:bg-red-900 dark:hover:bg-red-800"
           onClick={onRetry}
           type="button"
         >
@@ -64,14 +64,23 @@ function Header({
   action,
 }: {
   title: string;
-  subtitle: string;
+  /** 見出しの下に「・」で区切って並べる補足。文字を大きくして折り返すときも、それぞれの途中では折り返さない。 */
+  subtitle: string[];
   action?: ReactNode;
 }) {
   return (
     <header className="flex items-center justify-between gap-3">
       <div className="min-w-0">
         <h1 className="truncate font-bold text-2xl">{title}</h1>
-        <p className="text-slate-600 text-sm dark:text-slate-300">{subtitle}</p>
+        <p className="text-slate-600 text-sm dark:text-slate-300">
+          {subtitle.map((part, index) => (
+            // 区切りは折り返さない塊の外に置き、区切りの位置で改行できるようにする。
+            <span key={part}>
+              {index > 0 && " ・ "}
+              <span className="whitespace-nowrap">{part}</span>
+            </span>
+          ))}
+        </p>
       </div>
       {action}
     </header>
@@ -87,8 +96,8 @@ function ApplianceView({ appliance }: { appliance: Appliance }) {
   const [announcement, setAnnouncement] = useState("");
   const updated =
     updatedAt === null
-      ? ""
-      : ` ・ ${updatedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} に更新`;
+      ? []
+      : [`${updatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} に更新`];
   const firstLoad = status === null && error === null;
   const name = appliance.nickname || "洗濯機";
 
@@ -112,9 +121,8 @@ function ApplianceView({ appliance }: { appliance: Appliance }) {
         action={
           <button
             aria-disabled={loading || undefined}
-            aria-label="状態を読み直す"
-            className={ROUND_BUTTON_CLASS}
-            title="状態を読み直す"
+            className={REFRESH_BUTTON_CLASS}
+            title="最新の様子を読み直す"
             // 読み取り中は disabled にしない。フォーカスが外れ、キーボードで操作を続けられなくなる。
             onClick={async () => {
               if (!loading) {
@@ -126,9 +134,10 @@ function ApplianceView({ appliance }: { appliance: Appliance }) {
             type="button"
           >
             {loading ? <Spinner /> : <RefreshIcon />}
+            更新
           </button>
         }
-        subtitle={`${appliance.product_number}${updated}`}
+        subtitle={[...updated, appliance.product_number]}
         title={name}
       />
       <p className="sr-only" role="status">
@@ -166,7 +175,7 @@ function AppliancePicker({
       {appliances.map((appliance) => (
         <button
           aria-pressed={appliance.appliance_id === selectedId}
-          className="rounded-full bg-white px-4 py-2 font-medium text-sm shadow-sm hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-sky-600 aria-pressed:bg-sky-700 aria-pressed:text-white dark:bg-slate-900 dark:hover:bg-slate-800 dark:aria-pressed:bg-sky-500 dark:aria-pressed:text-slate-950"
+          className="min-h-11 rounded-full bg-white px-5 font-medium shadow-sm hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-sky-600 aria-pressed:bg-sky-700 aria-pressed:text-white dark:bg-slate-900 dark:hover:bg-slate-800 dark:aria-pressed:bg-sky-500 dark:aria-pressed:text-slate-950"
           key={appliance.appliance_id}
           onClick={() => onSelect(appliance.appliance_id)}
           type="button"
@@ -230,7 +239,7 @@ export function Dashboard() {
   } else {
     body = (
       <>
-        <Header subtitle="Panasonic cuble" title="洗濯機" />
+        <Header subtitle={["Panasonic cuble"]} title="洗濯機" />
         {appliances.state === "loading" && <Placeholder />}
         {appliances.state === "error" && (
           <ErrorMessage message={appliances.message} onRetry={load} />

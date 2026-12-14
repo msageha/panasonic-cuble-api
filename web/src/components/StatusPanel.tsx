@@ -1,7 +1,24 @@
-import { useId } from "react";
+import { type ReactNode, useId } from "react";
 
 import type { ApplianceStatus, OperationState } from "@/api/generated";
-import { COURSE_KIND_LABELS, clockAfter, formatMinutes, STATE_LABELS } from "@/lib/terms";
+import {
+  COURSE_KIND_LABELS,
+  clockAfter,
+  formatMinutes,
+  minutesParts,
+  STATE_LABELS,
+} from "@/lib/terms";
+
+// Tailwind は class 名を文字どおりに探すので、container query の幅ごとに class を書き分ける。
+const WIDE_ROWS = {
+  list: "grid gap-y-2 @[16rem]:grid-cols-[auto_1fr] @[16rem]:gap-x-4 @[16rem]:gap-y-1",
+  row: "@[16rem]:col-span-2 @[16rem]:grid @[16rem]:grid-cols-subgrid",
+};
+const NARROW_ROWS = {
+  list: "grid gap-y-2 @[12rem]:grid-cols-[auto_1fr] @[12rem]:gap-x-3 @[12rem]:gap-y-1",
+  row: "@[12rem]:col-span-2 @[12rem]:grid @[12rem]:grid-cols-subgrid",
+};
+const DIVIDER_CLASS = "mt-2 border-slate-200 border-t pt-3 dark:border-slate-700";
 
 /** 機器が値を返さなかった項目の表示。 */
 const MISSING = "—";
@@ -27,8 +44,8 @@ const STATE_HEADLINES: Record<OperationState, string> = {
   error: "異常が起きています",
   waiting: "運転の開始を待っています",
   off: "電源が切れています",
-  unavailable: "本体が特殊な動作中で、状態を読み取れません",
-  unknown: "状態を判定できません",
+  unavailable: "本体が特別な動作をしていて、様子を読み取れません",
+  unknown: "いまの様子が分かりません",
 };
 
 function courseText(status: ApplianceStatus): string | null {
@@ -37,16 +54,28 @@ function courseText(status: ApplianceStatus): string | null {
   return parts.length === 0 ? null : parts.join(" ・ ");
 }
 
+/** 時間を大きく出す。文字を大きくして 1 行に収まらないときも、「4 時間」「9 分」の区切りで折り返す。 */
+function BigDuration({ minutes }: { minutes: number }) {
+  return (
+    <p className="font-semibold text-5xl tabular-nums tracking-tight">
+      {minutesParts(minutes).map((part, index) => (
+        <span key={part}>
+          {index > 0 && " "}
+          <span className="whitespace-nowrap">{part}</span>
+        </span>
+      ))}
+    </p>
+  );
+}
+
 /** 残り時間や予約の時間を大きく出す。出す時間が無い状態では、状態の一文を出す。 */
 function Headline({ status, updatedAt }: { status: ApplianceStatus; updatedAt: Date }) {
   const remaining = status.remaining_minutes;
   if ((status.state === "running" || status.state === "paused") && remaining !== null) {
     return (
       <div>
-        <p className="text-slate-600 text-sm dark:text-slate-300">残り</p>
-        <p className="font-semibold text-5xl tabular-nums tracking-tight">
-          {formatMinutes(remaining)}
-        </p>
+        <p className="text-slate-600 dark:text-slate-300">残り</p>
+        <BigDuration minutes={remaining} />
         {/* 一時停止の間は終わる時刻が後ろへずれていくので、運転中だけ出す。 */}
         {status.state === "running" && (
           <p className="mt-1 text-slate-600 dark:text-slate-300">
@@ -61,8 +90,8 @@ function Headline({ status, updatedAt }: { status: ApplianceStatus; updatedAt: D
   if (status.state === "reserved" && start !== null) {
     return (
       <div>
-        <p className="text-slate-600 text-sm dark:text-slate-300">開始まで</p>
-        <p className="font-semibold text-5xl tabular-nums tracking-tight">{formatMinutes(start)}</p>
+        <p className="text-slate-600 dark:text-slate-300">開始まで</p>
+        <BigDuration minutes={start} />
         <p className="mt-1 text-slate-600 dark:text-slate-300">
           {clockAfter(updatedAt, start)} に開始
           {finish !== null && ` ・ ${clockAfter(updatedAt, finish)} ごろに終わる予定`}
@@ -73,10 +102,8 @@ function Headline({ status, updatedAt }: { status: ApplianceStatus; updatedAt: D
   if (status.state === "reserved" && finish !== null) {
     return (
       <div>
-        <p className="text-slate-600 text-sm dark:text-slate-300">終わるまで</p>
-        <p className="font-semibold text-5xl tabular-nums tracking-tight">
-          {formatMinutes(finish)}
-        </p>
+        <p className="text-slate-600 dark:text-slate-300">終わるまで</p>
+        <BigDuration minutes={finish} />
         <p className="mt-1 text-slate-600 dark:text-slate-300">
           {clockAfter(updatedAt, finish)} ごろに終わる予約
         </p>
@@ -90,33 +117,6 @@ function Headline({ status, updatedAt }: { status: ApplianceStatus; updatedAt: D
   return <p className="font-semibold text-3xl">{headline}</p>;
 }
 
-/** 洗濯・乾燥・今の工程の残り時間の内訳。運転中で、機器が示している項目だけを並べる。 */
-function RemainingBreakdown({ status }: { status: ApplianceStatus }) {
-  if (status.state !== "running" && status.state !== "paused") {
-    return null;
-  }
-  const items: [string, number | null][] = [
-    ["今の工程", status.step_remaining_minutes],
-    ["洗濯", status.washing_remaining_minutes],
-    ["乾燥", status.drying_remaining_minutes],
-  ];
-  const shown = items.filter((item): item is [string, number] => item[1] !== null);
-  // 乾燥だけのコースなどでは、どれも全体の残り時間と同じになり、見出しの繰り返しにしかならない。
-  if (shown.every(([, minutes]) => minutes === status.remaining_minutes)) {
-    return null;
-  }
-  return (
-    <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,6rem),1fr))] gap-2">
-      {shown.map(([label, minutes]) => (
-        <div className="rounded-xl bg-slate-100 px-3 py-2 dark:bg-slate-800" key={label}>
-          <dt className="text-slate-600 text-xs dark:text-slate-300">{label}の残り</dt>
-          <dd className="font-medium tabular-nums">{formatMinutes(minutes)}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
 function flagText(value: boolean | null, on: string, off: string): string {
   if (value === null) {
     return MISSING;
@@ -124,23 +124,54 @@ function flagText(value: boolean | null, on: string, off: string): string {
   return value ? on : off;
 }
 
-/** 扉・チャイルドロック・遠隔操作。状態のカードの下端に小さく並べる。 */
-function Flags({ status }: { status: ApplianceStatus }) {
-  const flags: [string, string][] = [
-    ["扉", flagText(status.door_open, "開いている", "閉じている")],
-    ["チャイルドロック", flagText(status.child_lock, "オン", "オフ")],
-    ["遠隔操作", flagText(status.remote_control_allowed, "オン", "オフ")],
-  ];
+interface Row {
+  label: string;
+  value: ReactNode;
+  /** この行の上に区切り線を引く。 */
+  divider?: boolean;
+}
+
+/**
+ * 見出しと値を 2 列で並べ、見出しの幅をそろえる。カードの幅が文字の大きさに比べて足りないときは、見出しの下に値を
+ * 置く (値が 1 文字ずつ折り返さないように)。幅の基準を rem で決めるので、ブラウザで文字を大きくすると縦に積む。
+ * `narrow` は見出しが短い (3 文字程度の) 表で、2 列にする幅を狭める。
+ */
+function Rows({ rows, narrow = false }: { rows: Row[]; narrow?: boolean }) {
+  const layout = narrow ? NARROW_ROWS : WIDE_ROWS;
   return (
-    <dl className="grid grid-cols-3 gap-2 border-slate-200 border-t pt-4 dark:border-slate-800">
-      {flags.map(([label, text]) => (
-        <div key={label}>
-          <dt className="text-slate-600 text-xs dark:text-slate-300">{label}</dt>
-          <dd className="font-medium text-sm">{text}</dd>
-        </div>
-      ))}
-    </dl>
+    <div className="@container">
+      <dl className={layout.list}>
+        {rows.map(({ label, value, divider = false }) => (
+          <div className={`${layout.row} ${divider ? DIVIDER_CLASS : ""}`} key={label}>
+            <dt className="text-slate-600 text-sm leading-6 dark:text-slate-300">{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
+}
+
+/** 工程・状況と、今の工程・洗濯・乾燥の残り時間。機器が示していて、今の状態と食い違わないものだけを返す。 */
+function progressRows(status: ApplianceStatus, inactive: boolean): Row[] {
+  const rows: [string, string | null][] = [
+    ["工程", inactive ? null : status.stage],
+    ["状況", status.state === "running" ? status.progress : null],
+  ];
+  if (status.state === "running" || status.state === "paused") {
+    const remaining: [string, number | null][] = [
+      ["今の工程の残り", status.step_remaining_minutes],
+      ["洗濯の残り", status.washing_remaining_minutes],
+      ["乾燥の残り", status.drying_remaining_minutes],
+    ];
+    for (const [label, minutes] of remaining) {
+      // 全体の残り時間と同じ値は、見出しの繰り返しにしかならない (乾燥だけのコースなど)。
+      if (minutes !== null && minutes !== status.remaining_minutes) {
+        rows.push([label, formatMinutes(minutes)]);
+      }
+    }
+  }
+  return rows.flatMap(([label, value]) => (value === null ? [] : [{ label, value }]));
 }
 
 /** 運転の状態・コース・残り時間・工程と、扉などの状態。 */
@@ -149,39 +180,34 @@ export function StatusPanel({ status, updatedAt }: { status: ApplianceStatus; up
   // コースと工程は電源が切れている・通信できないときに、進行 (乾燥中・残時間見直し中等) は運転中以外のときに隠す。
   const inactive = status.state === "off" || status.state === "unavailable";
   const course = inactive ? null : courseText(status);
-  const details: [string, string | null][] = [
-    ["工程", inactive ? null : status.stage],
-    ["状況", status.state === "running" ? status.progress : null],
+  const progress = progressRows(status, inactive);
+  const flags: Row[] = [
+    // 進行の行と見出しの幅をそろえるため、同じ表に区切り線を引いて続ける。
+    {
+      label: "扉",
+      value: flagText(status.door_open, "開いている", "閉じている"),
+      divider: progress.length > 0,
+    },
+    { label: "チャイルドロック", value: flagText(status.child_lock, "オン", "オフ") },
+    // 本体の「遠隔」ボタンで許可しているとき、公式アプリから操作できる。
+    {
+      label: "スマホからの操作",
+      value: flagText(status.remote_control_allowed, "できる", "できない"),
+    },
   ];
-  const shownDetails = details.filter((item): item is [string, string] => item[1] !== null);
   return (
     <section
       aria-label="運転の状態"
       className="flex flex-col gap-4 rounded-2xl bg-white p-4 shadow-sm sm:p-5 dark:bg-slate-900"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span
-          className={`rounded-full px-3 py-1 font-medium text-sm ${STATE_BADGE_CLASS[status.state]}`}
-        >
+        <span className={`rounded-full px-3 py-1 font-medium ${STATE_BADGE_CLASS[status.state]}`}>
           {STATE_LABELS[status.state]}
         </span>
-        {course !== null && (
-          <span className="text-slate-700 text-sm dark:text-slate-200">{course}</span>
-        )}
+        {course !== null && <span className="text-slate-700 dark:text-slate-200">{course}</span>}
       </div>
       <Headline status={status} updatedAt={updatedAt} />
-      {shownDetails.length > 0 && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-          {shownDetails.map(([label, text]) => (
-            <div className="contents" key={label}>
-              <dt className="text-slate-600 text-sm leading-6 dark:text-slate-300">{label}</dt>
-              <dd className="text-slate-800 dark:text-slate-100">{text}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      <RemainingBreakdown status={status} />
-      <Flags status={status} />
+      <Rows rows={[...progress, ...flags]} />
     </section>
   );
 }
@@ -190,16 +216,16 @@ export function StatusPanel({ status, updatedAt }: { status: ApplianceStatus; up
 export function Alerts({ status }: { status: ApplianceStatus }) {
   const warnings: string[] = [];
   if (status.detergent.tank_low === true) {
-    warnings.push("洗剤のタンクの残りが少なくなっています");
+    warnings.push("洗剤のタンクの残りが少なくなっています。洗剤を補充してください。");
   }
   if (status.softener.tank_low === true) {
-    warnings.push("柔軟剤のタンクの残りが少なくなっています");
+    warnings.push("柔軟剤のタンクの残りが少なくなっています。柔軟剤を補充してください。");
   }
   let error: string | null = null;
   if (status.error_code !== null) {
-    error = `本体が異常 ${status.error_code} を報告しています。本体の表示を確かめてください。`;
+    error = `本体に異常 (${status.error_code}) が出ています。本体の画面の表示と取扱説明書を確かめてください。`;
   } else if (status.state === "error") {
-    error = "本体が異常を報告しています。本体の表示を確かめてください。";
+    error = "本体に異常が出ています。本体の画面の表示と取扱説明書を確かめてください。";
   }
   const messages = error === null ? warnings : [error, ...warnings];
   return (
@@ -211,13 +237,13 @@ export function Alerts({ status }: { status: ApplianceStatus }) {
       {messages.length > 0 && (
         <ul className="flex flex-col gap-2">
           {error !== null && (
-            <li className="rounded-xl bg-red-100 px-4 py-3 text-red-900 text-sm dark:bg-red-950 dark:text-red-200">
+            <li className="rounded-xl bg-red-100 px-4 py-3 text-red-900 dark:bg-red-950 dark:text-red-200">
               {error}
             </li>
           )}
           {warnings.map((warning) => (
             <li
-              className="rounded-xl bg-amber-100 px-4 py-3 text-amber-900 text-sm dark:bg-amber-950 dark:text-amber-200"
+              className="rounded-xl bg-amber-100 px-4 py-3 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
               key={warning}
             >
               {warning}
@@ -244,25 +270,37 @@ export function SupplyPanel({ status }: { status: ApplianceStatus }) {
       <h2 className="font-bold text-lg" id={headingId}>
         自動投入
       </h2>
-      <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-3">
+      <div className="mt-3 flex flex-col gap-3">
         {supplies.map(([label, supply]) => (
           <div className="rounded-xl bg-slate-100 p-3 dark:bg-slate-800" key={label}>
             <h3 className="font-semibold">{label}</h3>
-            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-              <dt className="text-slate-600 dark:text-slate-300">投入</dt>
-              <dd>{supply.mode ?? MISSING}</dd>
-              <dt className="text-slate-600 dark:text-slate-300">銘柄</dt>
-              {/* 機器に設定した銘柄は、本体の表示のままの改行を含む。 */}
-              <dd className="whitespace-pre-line">{supply.brand ?? MISSING}</dd>
-              <dt className="text-slate-600 dark:text-slate-300">タンク</dt>
-              <dd
-                className={
-                  supply.tank_low === true ? "font-medium text-amber-700 dark:text-amber-300" : ""
-                }
-              >
-                {flagText(supply.tank_low, "残りわずか", "残量あり")}
-              </dd>
-            </dl>
+            <div className="mt-2">
+              <Rows
+                narrow={true}
+                rows={[
+                  { label: "設定", value: supply.mode ?? MISSING },
+                  {
+                    label: "商品名",
+                    // 機器に設定した銘柄は、本体の表示のままの改行を含む。
+                    value: <span className="whitespace-pre-line">{supply.brand ?? MISSING}</span>,
+                  },
+                  {
+                    label: "タンク",
+                    value: (
+                      <span
+                        className={
+                          supply.tank_low === true
+                            ? "font-medium text-amber-700 dark:text-amber-300"
+                            : ""
+                        }
+                      >
+                        {flagText(supply.tank_low, "残りわずか", "残量あり")}
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+            </div>
           </div>
         ))}
       </div>

@@ -6,6 +6,10 @@ import { describeError } from "@/lib/terms";
 
 const PAGE_SIZE = 10;
 
+/** 本文を開く・リンク先を開く文字の操作。指で押しやすいよう、高さを 44px 以上にする。 */
+const LINK_CLASS =
+  "inline-flex min-h-11 cursor-pointer items-center text-sky-700 underline underline-offset-4 hover:text-sky-900 focus-visible:outline-2 focus-visible:outline-sky-600 dark:text-sky-300 dark:hover:text-sky-100";
+
 /**
  * お知らせのリンクは Panasonic のクラウドが返す値なので、http(s) のものだけをリンクにする (javascript: などを開かせない)。
  * 元の文字列ではなく、検査した URL を返す (`https:example.com` のような文字列は、href ではこの画面からの相対パスになる)。
@@ -65,48 +69,35 @@ function NoticeItem({ notice, focus }: { notice: Notice; focus: boolean }) {
   const hasSummary = notice.summary !== "";
   return (
     <li
-      className="flex gap-3 py-3 focus-visible:outline-2 focus-visible:outline-sky-600"
+      className="py-3 focus-visible:outline-2 focus-visible:outline-sky-600"
       ref={ref}
       tabIndex={-1}
     >
-      <span
-        aria-hidden="true"
-        className={`mt-2 size-2 shrink-0 rounded-full ${notice.read ? "" : "bg-sky-600 dark:bg-sky-400"}`}
-      />
-      <div className="min-w-0 flex-1">
-        {/* 題名は「パナソニックからのお知らせ」のように同じものが続くので、概要があれば概要を主にする。 */}
-        {(hasSummary || published !== null) && (
-          <p className="text-slate-500 text-xs dark:text-slate-400">
-            {[hasSummary ? notice.title : null, published]
-              .filter((part) => part !== null)
-              .join(" ・ ")}
-          </p>
-        )}
-        <p className="mt-0.5 font-medium">
-          {!notice.read && <span className="sr-only">未読: </span>}
-          {hasSummary ? notice.summary : notice.title}
+      {/* 題名は「パナソニックからのお知らせ」のように同じものが続くので、概要があれば概要を主にする。 */}
+      {(hasSummary || published !== null) && (
+        <p className="text-slate-600 text-sm dark:text-slate-300">
+          {[hasSummary ? notice.title : null, published]
+            .filter((part) => part !== null)
+            .join(" ・ ")}
         </p>
-        {body !== "" && (
-          <details className="mt-1 text-sm">
-            <summary className="cursor-pointer text-sky-700 hover:text-sky-900 focus-visible:outline-2 focus-visible:outline-sky-600 dark:text-sky-300 dark:hover:text-sky-100">
-              本文を読む
-            </summary>
-            <p className="mt-2 whitespace-pre-line break-words text-slate-700 dark:text-slate-200">
-              {body}
-            </p>
-          </details>
-        )}
-        {link !== null && (
-          <a
-            className="mt-1 inline-block text-sky-700 text-sm underline underline-offset-2 hover:text-sky-900 dark:text-sky-300 dark:hover:text-sky-100"
-            href={link}
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            詳しく見る
-          </a>
-        )}
-      </div>
+      )}
+      <p className="mt-0.5 font-medium text-lg">{hasSummary ? notice.summary : notice.title}</p>
+      {body !== "" && (
+        <details className="group">
+          <summary className={LINK_CLASS}>
+            <span className="group-open:hidden">本文を読む</span>
+            <span className="hidden group-open:inline">本文を閉じる</span>
+          </summary>
+          <p className="mt-1 whitespace-pre-line break-words text-slate-700 leading-relaxed dark:text-slate-200">
+            {body}
+          </p>
+        </details>
+      )}
+      {link !== null && (
+        <a className={LINK_CLASS} href={link} rel="noopener noreferrer" target="_blank">
+          詳しく見る
+        </a>
+      )}
     </li>
   );
 }
@@ -191,7 +182,7 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
         </ul>
       )}
       {error !== null && (
-        <p className="mt-3 text-red-800 text-sm dark:text-red-300" role="alert">
+        <p className="mt-3 whitespace-pre-line text-red-800 dark:text-red-300" role="alert">
           {error}
         </p>
       )}
@@ -204,7 +195,7 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
       {(remaining > 0 || (error !== null && total === null)) && (
         <button
           aria-disabled={loading || undefined}
-          className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-100 font-medium text-sm hover:not-aria-disabled:bg-slate-200 aria-disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-sky-600 dark:bg-slate-800 dark:hover:not-aria-disabled:bg-slate-700"
+          className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-100 font-medium hover:not-aria-disabled:bg-slate-200 aria-disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-sky-600 dark:bg-slate-800 dark:hover:not-aria-disabled:bg-slate-700"
           onClick={() => {
             if (!loading) {
               if (total !== null) {

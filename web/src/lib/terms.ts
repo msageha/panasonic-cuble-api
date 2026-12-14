@@ -7,6 +7,7 @@ const HTTP_SERVICE_UNAVAILABLE = 503;
 const HTTP_GATEWAY_TIMEOUT = 504;
 const MINUTES_PER_HOUR = 60;
 const MS_PER_MINUTE = 60_000;
+const MS_PER_DAY = 86_400_000;
 
 // Record なので、API に値が増えると型検査が表示名の漏れを検出する。
 export const STATE_LABELS: Record<OperationState, string> = {
@@ -27,44 +28,62 @@ export const COURSE_KIND_LABELS: Record<CourseKind, string> = {
   drying: "乾燥",
 };
 
-/** 分を「1 時間 5 分」「58 分」の形にする。 */
-export function formatMinutes(minutes: number): string {
+/**
+ * 分を「1 時間」「5 分」の区切りに分ける。大きく出すときに、数字と単位の間で折り返さないよう区切りごとに組むため。
+ */
+export function minutesParts(minutes: number): string[] {
   const hours = Math.floor(minutes / MINUTES_PER_HOUR);
   const rest = minutes % MINUTES_PER_HOUR;
   if (hours === 0) {
-    return `${rest} 分`;
+    return [`${rest} 分`];
   }
-  return rest === 0 ? `${hours} 時間` : `${hours} 時間 ${rest} 分`;
+  return rest === 0 ? [`${hours} 時間`] : [`${hours} 時間`, `${rest} 分`];
 }
 
-/** `from` から `minutes` 分後の時刻 (14:32 の形)。 */
-export function clockAfter(from: Date, minutes: number): string {
-  return new Date(from.getTime() + minutes * MS_PER_MINUTE).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+/** 分を「1 時間 5 分」「58 分」の形にする。 */
+export function formatMinutes(minutes: number): string {
+  return minutesParts(minutes).join(" ");
 }
 
 /**
- * 読み取りの失敗を、利用者が次にすることが分かる文にする。API の detail は英語で内部の用語を含むので出さない
+ * `from` から `minutes` 分後の時刻。先頭に 0 を付けない「0:50」の形にし、日付をまたぐときは「明日」か日付を付ける
+ * (夜に始めた運転が終わる時刻や予約の時刻が、今日のものと読み違えられないように)。
+ */
+export function clockAfter(from: Date, minutes: number): string {
+  const at = new Date(from.getTime() + minutes * MS_PER_MINUTE);
+  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const days = Math.round(
+    (new Date(at).setHours(0, 0, 0, 0) - new Date(from).setHours(0, 0, 0, 0)) / MS_PER_DAY,
+  );
+  if (days === 0) {
+    return time;
+  }
+  if (days === 1) {
+    return `明日 ${time}`;
+  }
+  return `${at.toLocaleDateString([], { month: "numeric", day: "numeric" })} ${time}`;
+}
+
+/**
+ * 読み取りの失敗を、誰が見ても次にすることが分かる文にする。家族のだれもが見る画面なので、まず全員に向けた文を書き、
+ * サーバーを管理する人が直すことは改行して続ける (表示する側は改行を保つ)。API の detail は英語で内部の用語を含むので出さない
  * (開発者はブラウザの開発ツールで応答を見られる)。
  */
 export function describeError(error: unknown): string {
   if (!(error instanceof ApiError)) {
-    return "予期しないエラーが起きました。画面を読み込み直してください。";
+    return "うまく表示できませんでした。画面を読み込み直してください。";
   }
   switch (error.status) {
     case 0:
-      return "サーバーに接続できないか、応答がありません。サーバーが動いているか確かめてください。";
+      return "このサーバーにつながりません。しばらくしても直らなければ、サーバーを管理している人に知らせてください。";
     case HTTP_NOT_FOUND:
-      return "この洗濯機はアカウントに登録されていません。画面を読み込み直してください。";
+      return "この洗濯機が見つかりません。画面を読み込み直してください。";
     case HTTP_BAD_GATEWAY:
-      return "Panasonic のクラウドから読み取れませんでした。しばらく待ってから、もう一度お試しください。";
-    case HTTP_SERVICE_UNAVAILABLE:
-      return "Panasonic のアカウントで認証できません。サーバーで mise run login を実行して、ログインし直してください。直らなければ、サーバーが token のファイルとその保存先に書き込めるか確かめてください。";
     case HTTP_GATEWAY_TIMEOUT:
-      return "Panasonic のクラウドから応答がありません。しばらく待ってから、もう一度お試しください。";
+      return "Panasonic のサービスから洗濯機の様子を受け取れませんでした。しばらく待ってから、もう一度お試しください。";
+    case HTTP_SERVICE_UNAVAILABLE:
+      return "Panasonic のアカウントへのログインが切れています。サーバーを管理している人に知らせてください。\n管理する人へ: サーバーで mise run login を実行して、ログインし直してください。直らなければ、token のファイルとその保存先に書き込めるかを確かめてください。";
     default:
-      return "読み取れませんでした。画面を読み込み直してください。";
+      return "うまく表示できませんでした。画面を読み込み直してください。";
   }
 }
