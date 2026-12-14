@@ -41,7 +41,7 @@ mise install   # ツールと Python・web UI の依存を入れ、git hooks を
 | ソースから (ソースの変更で再起動) | `mise run build-web` の後に `mise run dev`   | 起動したマシンだけ (`127.0.0.1`)              |
 | Docker (Docker が必要)            | `mise run run-image` (image の build も行う) | LAN 内のほかの機器からも (ホストの port 8000) |
 
-起動したら http://127.0.0.1:8000/ で web UI を開けます。http://127.0.0.1:8000/docs (Swagger UI) では全 endpoint を試せます。Swagger UI の画面は jsDelivr (CDN) から読み込むので、ブラウザがインターネットに出られる必要があります。
+起動したら http://127.0.0.1:8000/ で web UI を開けます。http://127.0.0.1:8000/docs (Swagger UI) では全 endpoint を試せます。
 
 ### endpoint
 

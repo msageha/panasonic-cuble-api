@@ -27,7 +27,7 @@ web/             web UI (Astro + React + Tailwind CSS)。静的ファイルに�
   src/
     api/client.ts  API の呼び出し。呼ぶ関数と型は API の OpenAPI から生成する (src/api/generated.ts)
     components/    画面の部品
-    pages/         ページ
+    pages/         ページと、API の /docs (Swagger UI) が読む swagger-ui-dist の配布物 (swagger-ui/[file].ts)
 ```
 
 ```mermaid
