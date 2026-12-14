@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
@@ -21,6 +22,9 @@ from cuble.settings import get_settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+    # uvicorn は自分の logger にだけ出力先を設定するので、ほかの logger (cuble 等) の出力先と形式をここで決める。
+    # level は既定の WARNING のままにする。INFO にすると、httpx が要求ごとに URL (Auth0 の state 等の query を含む) を出す。
+    logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     settings = get_settings()
     async with httpx.AsyncClient() as http:
         # 起動時にはログインせず、token が最初に要る要求でログインする。起動のたびにログインすると、
