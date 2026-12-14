@@ -1,10 +1,10 @@
 # CLAUDE.md
 
-Panasonic のドラム式洗濯機 cuble を監視・操作する REST サーバー (FastAPI + pydantic、Python 3.14、uv) と、ブラウザで使う Web UI (`web/`)。今は `GET /api/health` だけの骨格で、洗濯機との通信は未実装。
+Panasonic のドラム式洗濯機 cuble の状態を読む REST サーバー (FastAPI + pydantic、Python 3.14、uv) と、ブラウザで使う Web UI (`web/`)。洗濯機は LAN に API を開いていないので、公式アプリ「スマホで洗濯」のクラウドの API (`app.wad.apws.panasonic.com/laundry/v5`) から読む。認証は Auth0 の token で、最初のログインは `mise run login` で人がブラウザで行う (ログイン画面が CAPTCHA を求めうるので自動化しない)。
 使い方と endpoint は README.md、コードの構成・ツール・CI・依存の更新・リポジトリ設定は docs/development.md を参照する。
 API サーバーの Python のプロジェクト (`pyproject.toml`・`uv.lock`・`.python-version`・`src/`) は `api/` の下にある。以下でこれらと `.venv` を指すパスは `api/` からの相対パス。
 Web UI (Astro + React、pnpm) は build した静的ファイルを API サーバーが `/static/` で配信する (`/` は `/static/` へ redirect する)。
-Python を扱う mise task (`dev`・`lint`・`format`・`clean`) は mise が `api/` を作業ディレクトリにして実行する。以下のコマンドはリポジトリのルートから実行する。
+Python を扱う mise task (`dev`・`login`・`lint`・`format`・`clean`) は mise が `api/` を作業ディレクトリにして実行する。以下のコマンドはリポジトリのルートから実行する。
 
 ## セットアップと検証
 
@@ -29,11 +29,11 @@ Python を扱う mise task (`dev`・`lint`・`format`・`clean`) は mise が `a
   - hadolint: `.hadolint.yaml` の `ignored` (Dockerfile 内の `# hadolint ignore=` は無効)。Dockerfile の `LABEL` を足すときは `.hadolint.yaml` の `label-schema` にも足す。
   - typos: `typos.toml`。
   - jactionlint・zizmor: 指摘は workflow を直して解消し、直せない誤検知だけを理由を添えた ignore コメントか `.github/jactionlint.yaml` で除外する。
-- `src/` の下は `api` (FastAPI 層)・`cuble` (洗濯機との通信を扱うクライアント)・`main.py` をトップレベルの名前で import する (`src.` は付けない)。層の依存は `pyproject.toml` の `[tool.importlinter]` が検査する。`api` → `cuble` の向きにだけ依存し、`api`・`cuble` は `main` を import しない。fastapi・starlette は `api` (と検査の外の `main`) だけが直接 import できる。
+- `src/` の下は `api` (FastAPI 層)・`cuble` (Panasonic のクラウドとの通信を扱うクライアント)・`main.py` をトップレベルの名前で import する (`src.` は付けない)。層の依存は `pyproject.toml` の `[tool.importlinter]` が検査する。`api` → `cuble` の向きにだけ依存し、`api`・`cuble` は `main` を import しない。fastapi・starlette は `api` (と検査の外の `main`) だけが直接 import できる。
 - `.gitignore` はホワイトリスト方式。新しいファイルを追跡するときは対応する `!` の行を追記する。
 - ツールは `mise.toml` に exact version で pin し、変更したら `mise lock` で `mise.lock` を追従させる。`Dockerfile` は node・pnpm・uv を `mise.lock` から入れるので、版は `mise.toml` だけで決まる。Python の依存は `pyproject.toml` と `uv.lock` で固定し、`uv run --locked` で実行する。Python 本体の minor は `.python-version` で固定し、Renovate の対象外。
 - Web UI の依存は `web/package.json` と `web/pnpm-lock.yaml` で固定し、`web/pnpm-workspace.yaml` の `minimumReleaseAge` で公開から 7 日未満の版を入れない。
-- Panasonic のアカウントの `USER_ID`・`PASSWORD` は `fnox.toml` に age で暗号化して置き、`mise.toml` の `[env]` や平文のファイルには書かない。扱い方は docs/development.md の「secret」にある。
+- Panasonic のアカウントの `USER_ID`・`PASSWORD` は `fnox.toml` に age で暗号化して置き、`mise.toml` の `[env]` や平文のファイルには書かない。扱い方は docs/development.md の「secret」にある。サーバーが使う token は `CUBLE_TOKEN_FILE` (mise ではリポジトリの外の `~/.local/state/panasonic-cuble-api/token.json`) に置き、中身を読んだり出力したりしない。
 - workflow の `uses:` は commit SHA で固定し、バージョンをコメントで併記する。
 - コメント・ドキュメントは日本語で書き、技術用語・識別子は原語のまま使う。例外メッセージ・ログは英語。
 
