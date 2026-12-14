@@ -1,0 +1,155 @@
+[project]
+name = "panasonic-cuble-api"
+version = "0.1.0"
+description = "FastAPI wrapper around the Panasonic cuble drum washing machine"
+license = "MIT"
+requires-python = ">=3.14"
+dependencies = [
+  "fastapi>=0.128.2",
+  "uvicorn[standard]>=0.50.2",
+  # 下限は Python 3.14 に対応した版。
+  "pydantic>=2.12",
+]
+
+[dependency-groups]
+dev = [
+  "import-linter>=2.13",
+  "ruff>=0.17",
+  "ty>=0.0.99",
+]
+
+[tool.uv]
+# Renovate の minimumReleaseAge と揃え、公開から 7 日未満の版を解決に使わない
+exclude-newer = "7 days"
+package = false
+
+# UV_INDEX_URL やユーザー設定の既定の index で uv.lock の registry が変わらないよう、既定の index を宣言する。
+# UV_DEFAULT_INDEX と、追加の index (UV_INDEX・UV_EXTRA_INDEX_URL・--index・ユーザー設定の [[index]]) は
+# この宣言より先に使われるので、設定すると uv.lock と食い違う。
+[[tool.uv.index]]
+name = "flatt"
+url = "https://pypi.flatt.tech/simple/"
+default = true
+
+[tool.ruff]
+line-length = 88
+src = ["src"]
+
+[tool.ruff.format]
+line-ending = "lf"
+
+[tool.ruff.lint]
+select = [
+  "A",
+  "ANN",
+  "ARG",
+  "ASYNC",
+  "B",
+  "BLE",
+  "C4",
+  "C90",
+  # 複数行の docstring は、開く """ と閉じる """ をそれぞれ独立した行に置く。D のほかの規則 (docstring の有無など) は採らない。
+  "D209",
+  "D213",
+  "DTZ",
+  "E",
+  "ERA",
+  "EXE",
+  "F",
+  "FAST",
+  "FBT",
+  "FIX",
+  "FLY",
+  "FURB",
+  "G",
+  "I",
+  "ICN",
+  "INP",
+  "INT",
+  "ISC",
+  "LOG",
+  "N",
+  "PERF",
+  "PGH",
+  "PIE",
+  "PL",
+  "PT",
+  "PTH",
+  "PYI",
+  "Q",
+  "RET",
+  "RSE",
+  "RUF",
+  "S",
+  "SIM",
+  "SLF",
+  "SLOT",
+  "T10",
+  "T20",
+  "TD",
+  "TID",
+  "TRY",
+  "UP",
+  "W",
+  "YTT",
+]
+ignore = [
+  # 折り返せない日本語の説明文があるので、行長は formatter の整形だけに任せる。
+  "E501",
+]
+
+[tool.ruff.lint.pylint]
+# 2 引数以上の関数を keyword-only で書かせる。
+# `def f(a, *, b)` の形は検出しない。外部の呼び出し規約に合わせる関数は noqa で除く。
+max-positional-args = 1
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"__future__.annotations".msg = "annotations are evaluated lazily on Python 3.14 (PEP 649); do not import annotations from __future__"
+# api/ 直下から実行すると src.<module> でも import できてしまい、import-linter の層の検査をすり抜ける。
+"src".msg = "import from the top-level packages under src (api, cuble, main), not through src"
+
+[tool.importlinter]
+# src 直下の main.py は package ではないので root にできない。main への依存は、root の外のモジュールとして forbidden 契約で検査する。
+root_packages = ["api", "cuble"]
+# 外部パッケージ (fastapi・starlette) の直接の import も、protected 契約で検査する。
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "api は cuble に依存し、cuble は api に依存しない"
+type = "layers"
+layers = [
+  "api",
+  "cuble",
+]
+
+[[tool.importlinter.contracts]]
+name = "api と cuble は FastAPI 層の組み立て (main) に依存しない"
+type = "forbidden"
+source_modules = ["api", "cuble"]
+forbidden_modules = ["main"]
+
+[[tool.importlinter.contracts]]
+name = "HTTP の framework を直接 import するのは api だけ (root の外の main は対象外)"
+type = "protected"
+protected_modules = ["fastapi", "starlette"]
+allowed_importers = ["api"]
+
+[tool.ty.environment]
+root = ["./src", "."]
+python-platform = "linux"
+
+[tool.ty.analysis]
+# `# type: ignore` を無視し、抑制は規則名付きの `# ty: ignore[<規則>]` だけにする。
+respect-type-ignore-comments = false
+strict-equality-semantics = true
+strict-generic-narrowing = true
+
+[tool.ty.rules]
+# 既定で無効や warning の規則も含め、全規則を error にする。
+all = "error"

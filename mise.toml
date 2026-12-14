@@ -1,0 +1,239 @@
+# ツールのバージョンは Renovate (mise manager) が bump し、mise.lock も同じ PR で更新する。
+# latest 指定にしない。手で変更したときは `mise lock` を実行して mise.lock を追従させる。
+# Python 本体は mise ではなく uv が管理する (api/.python-version の minor を取得する)。
+[tools]
+uv = "0.13.15"
+prek = "0.6.0"
+jactionlint = "v2.7.1"
+dprint = "0.66.1"
+fnox = "v1.51.0"
+gitleaks = "8.30.1"
+hadolint = "2.15.1"
+typos = "1.53.0"
+zizmor = "1.33.1"
+# jactionlint は PATH の shellcheck で run: を検査するため、ローカルと CI で揃えて pin する
+shellcheck = "0.12.0"
+# claude-sweep の reusable workflow が使う
+gh = "2.106.1"
+# web/ の build と検査に使う。Dockerfile の web の stage も mise.lock からこの版を入れる
+node = "26.14.0"
+pnpm = "12.27.0"
+
+[tasks.dev]
+description = "API の開発サーバーを http://127.0.0.1:8000 で起動する。ソースを変えると自動で再起動する"
+dir = "{{config_root}}/api"
+run = "uv run --locked uvicorn main:app --reload --app-dir src --host 127.0.0.1 --port 8000"
+
+[tasks.lint]
+description = "API の Python の lint と整形 (ruff)、モジュール間の依存の向き (import-linter)、型 (ty) を検査する"
+dir = "{{config_root}}/api"
+# 1 つ目の失敗で止めず、全部の検査の結果を出してから失敗を返す。
+run = """
+#!/usr/bin/env bash
+status=0
+uv run --locked ruff check . || status=1
+uv run --locked ruff format --check . || status=1
+PYTHONPATH=src uv run --locked lint-imports || status=1
+uv run --locked ty check || status=1
+exit "$status"
+"""
+
+[tasks.format]
+description = "API の Python のファイルを整形し、import を並べ替える"
+dir = "{{config_root}}/api"
+# ruff format は import を並べ替えないので、import の並びの規則 (I) の修正を先に適用する。
+run = [
+  "uv run --locked ruff check --select I --fix .",
+  "uv run --locked ruff format .",
+]
+
+[tasks.install-web]
+description = "web UI の依存を web/pnpm-lock.yaml どおりに入れる。web UI のタスクが先に実行する"
+# ブランチの切り替えで pnpm-lock.yaml が変わっても、古い node_modules のまま検査や build を続けないよう、毎回 lockfile と揃える。
+run = "pnpm --dir web install --frozen-lockfile"
+
+[tasks.dev-web]
+description = "web UI の開発サーバーを http://127.0.0.1:4321/static/ で起動する。/api への要求は mise run dev のサーバーへ送る"
+depends = ["openapi-client"]
+dir = "{{config_root}}/web"
+run = "pnpm run dev"
+
+[tasks.openapi-client]
+description = "API の OpenAPI から、web UI が API を呼ぶ関数と型 (web/src/api/generated.ts) を orval で生成する。web UI の検査・build・開発サーバーが先に実行する"
+depends = ["install-web"]
+# orval は web/orval.config.ts の設定で web/openapi.json を読む。Dockerfile も同じ手順で生成する。
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+spec="$(mktemp web/openapi.json.XXXXXX)"
+trap 'rm -f "$spec"' EXIT
+PYTHONPATH=api/src \
+  uv run --locked --project api python -c 'import json, sys; from main import app; json.dump(app.openapi(), sys.stdout)' \
+  > "$spec"
+# 同時に動くほかの生成 (lint-web と build-web 等) が書きかけの OpenAPI を読まないよう、書き終えてから置き換える。
+mv "$spec" web/openapi.json
+pnpm --dir web exec orval --fail-on-warnings
+"""
+
+[tasks.lint-web]
+description = "web UI の型 (astro check)、lint と整形 (biome) を検査する"
+depends = ["openapi-client"]
+dir = "{{config_root}}/web"
+# 1 つ目の失敗で止めず、全部の検査の結果を出してから失敗を返す。
+run = """
+#!/usr/bin/env bash
+status=0
+pnpm exec astro check --minimumFailingSeverity hint || status=1
+# biome は成功しても warning と info の診断を残しうる (--error-on-warnings でも info は数えず、既定が info の規則がある) ので、成功したときは JSON の report を取り直し、diagnostics に 1 件でもあれば失敗にする。
+# report を同じ実行で別のファイルに書かせないのは、告知を除くために出力を pipe に通すと、biome が端末と判定せず色と hyperlink を付けなくなるため。
+# SARIF などの reporter はファイルの位置や category を持たない診断を載せず、summary の件数はファイルの処理中の panic などの error を数えないので使わない。
+# JSON の reporter は experimental で形が変わりうるので、diagnostics の配列を読めなければ失敗にする。
+# JSON の reporter は使うたびに experimental である旨を stderr に出し、止める option が無い。診断は 1 回目の実行が表示したので、stderr は捨てる。
+if ! pnpm exec biome check .; then
+  status=1
+elif ! pnpm exec biome check --reporter=json . 2>/dev/null | node -e '
+const { diagnostics } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+if (!Array.isArray(diagnostics)) {
+  console.error("biome JSON report has no diagnostics array");
+  process.exit(1);
+}
+if (diagnostics.length > 0) {
+  console.error(`biome reported ${diagnostics.length} diagnostic(s); every diagnostic, including info, must be fixed`);
+  process.exit(1);
+}'; then
+  status=1
+fi
+exit "$status"
+"""
+
+[tasks.format-web]
+description = "web UI のファイルを整形し、import と CSS のプロパティを並べ替える"
+depends = ["install-web"]
+dir = "{{config_root}}/web"
+run = "pnpm run format"
+
+[tasks.build-web]
+description = "web UI をビルドし、API が /static/ で配信する api/src/api/static に置く"
+depends = ["openapi-client"]
+run = """
+#!/usr/bin/env bash
+set -euo pipefail
+pnpm --dir web run build
+find api/src/api/static -mindepth 1 ! -name .gitkeep -delete
+cp -R web/dist/. api/src/api/static/
+"""
+
+[tasks.pre-commit]
+description = "全ファイルに pre-commit の hook を実行する (CI の prek job のうち online の検査を除く部分)"
+# no-commit-to-branch は検証ではないので、main を checkout したままでも検証できるよう外す。
+# SKIP= の環境変数ではなく option で外すのは、Windows の cmd で動かないため
+run = "prek run --all-files --skip no-commit-to-branch"
+
+[tasks.build-image]
+description = "Docker イメージ panasonic-cuble-api:latest を build する"
+run = "docker build -t panasonic-cuble-api:latest ."
+
+[tasks.run-image]
+description = "Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する"
+depends = ["build-image"]
+run = "docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -p 8000:8000 panasonic-cuble-api:latest"
+
+[tasks.check-image]
+description = "Docker イメージを build し、read-only・capability なしで起動して /api/health と web UI が応答するかを確かめる (CI の image job と同じ)。本体には接続しない"
+depends = ["build-image"]
+# host 側の port は空きを Docker に選ばせ、開発サーバーと衝突させない。
+run = """
+body=$(mktemp)
+trap 'rm -f "$body"' EXIT
+container=$(docker create --read-only --cap-drop ALL --security-opt no-new-privileges \\
+  -p 127.0.0.1::8000 panasonic-cuble-api:latest)
+# 失敗したときは (起動直後に終了して docker port が失敗した場合も) container のログを出してから片付ける
+trap 'rc=$?; [ "$rc" -eq 0 ] || docker logs "$container"; docker rm -f "$container" >/dev/null; rm -f "$body"; exit "$rc"' EXIT
+trap 'exit 130' INT TERM
+docker start "$container" >/dev/null
+base="http://$(docker port "$container" 8000/tcp)"
+# -f は 3xx を成功とみなすので使わず、curl の成否と status code が 200 であることの両方を見る
+if ! status=$(curl -sS -o /dev/null -w '%{http_code}' --noproxy 127.0.0.1 --max-time 5 --retry 10 --retry-all-errors --retry-delay 1 "$base/api/health") \\
+  || [ "$status" != 200 ]; then
+  echo "GET /api/health failed (status: $status)" >&2
+  exit 1
+fi
+# web UI: / が /static/ へ redirect し、各ページの HTML と、それが読む JavaScript・CSS と、JavaScript が import するファイルがすべて取れるか
+# (build の base と配信の mount のずれや、イメージに入れ損ねたファイルを検出する)
+redirect=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' --noproxy 127.0.0.1 --max-time 5 "$base/")
+if [ "$redirect" != "307 $base/static/" ]; then
+  echo "GET / did not redirect to /static/ ($redirect)" >&2
+  exit 1
+fi
+for page in /static/; do
+  # ページから API を呼べるので、別のサイトのページへの埋め込みを禁じるヘッダも見る
+  # HTML は build し直すと読むファイルが変わるので、毎回検証させる (no-cache)
+  if ! response=$(curl -sS -o "$body" -w '%{http_code}|%header{content-security-policy}|%header{cache-control}' --noproxy 127.0.0.1 --max-time 5 "$base$page") \\
+    || [ "$response" != "200|frame-ancestors 'none'|no-cache" ]; then
+    echo "GET $page failed (status|Content-Security-Policy|Cache-Control: $response)" >&2
+    exit 1
+  fi
+  assets=$(grep -oE '/static/_astro/[^"]+[.](js|css)' "$body" | sort -u)
+  # 画面は JavaScript で API を呼んで表示するので、JavaScript を読まないページは壊れている
+  if ! printf '%s\n' "$assets" | grep -q '[.]js$'; then
+    echo "web UI page $page loads no JavaScript" >&2
+    exit 1
+  fi
+  checked=" "
+  while [ -n "$assets" ]; do
+    imported=""
+    for asset in $assets; do
+      case "$checked" in *" $asset "*) continue ;; esac
+      checked="$checked$asset "
+      # _astro/ のファイルは名前に内容の hash を含むので、検証させずにキャッシュさせる
+      if ! response=$(curl -sS -o "$body" -w '%{http_code}|%header{cache-control}' --noproxy 127.0.0.1 --max-time 5 "$base$asset") \\
+        || [ "$response" != "200|max-age=31536000, immutable" ]; then
+        echo "GET $asset failed (status|Cache-Control: $response)" >&2
+        exit 1
+      fi
+      # build した JavaScript は、同じディレクトリのファイルを "./<name>.js" で import する
+      case "$asset" in
+        *.js) imported="$imported $(grep -oE '"[.]/[^"]+[.]js"' "$body" | tr -d '"' | sed "s#^[.]/#${asset%/*}/#" | tr '\n' ' ')" ;;
+      esac
+    done
+    assets=$imported
+  done
+done
+"""
+
+[tasks.clean]
+description = "キャッシュを削除する"
+dir = "{{config_root}}/api"
+run = [
+  "find . -name '__pycache__' -type d -prune -exec rm -r {} +",
+  "rm -rf .ruff_cache .ty_cache .import_linter_cache",
+]
+
+[tasks.docs]
+description = "README.md のタスク一覧を mise.toml から生成し直す"
+run = "mise generate task-docs --inject --output README.md"
+
+[hooks]
+# uv sync で api/.venv を、pnpm install で web/node_modules を用意する。--locked・--frozen-lockfile: CI でもこの hook が走るので、
+# ここで lockfile を書き換えると、後続の検査が pyproject.toml・package.json との不整合を検出できなくなる。
+# CI では git hook を入れない。CI は prek を直接実行し、prek を入れない job では prek install が失敗して警告になる
+postinstall = """
+uv sync --locked --project api
+pnpm --dir web install --frozen-lockfile
+[ -n "${CI:-}" ] || prek install
+"""
+
+[env]
+# astro は既定で、利用状況を telemetry.astro.build へ送る。
+ASTRO_TELEMETRY_DISABLED = "1"
+
+[settings]
+lockfile = true
+# 手元の mise use / mise upgrade 等がリモートの候補から版を選ぶとき、公開日を取得できる版のうち公開から 7 日未満のものを選ばない。
+# Renovate の更新の猶予は preset の minimumReleaseAge が担う
+minimum_release_age = "7d"
+
+# 手元でも CI の --locked と同じく mise.lock に無い版を拒否する。[settings] の locked はユーザーのグローバルな
+# tool にも効くので、このリポジトリの tool だけに効く tool_config に置く
+[tool_config]
+locked = true

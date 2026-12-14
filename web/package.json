@@ -1,0 +1,29 @@
+{
+  "name": "panasonic-cuble-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "format": "biome check --write --linter-enabled=false ."
+  },
+  "dependencies": {
+    "@astrojs/react": "^7.0.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "astro": "^7.3.1",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "tailwindcss": "^4.3.3"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.10",
+    "@biomejs/biome": "^2.5.12",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.7",
+    "orval": "^8.52.0",
+    "typescript": "^6.0.3"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}

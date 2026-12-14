@@ -1,0 +1,32 @@
+*
+!mise.toml
+!mise.lock
+!api/.python-version
+!api/pyproject.toml
+!api/uv.lock
+# api/src/ は .gitignore と同じく Python のソースだけを渡し、置いたままの credential などを build に渡さない
+!api/src/**/*.py
+# 手元の mise run build-web の結果は使わず、web の stage で build し直す
+api/src/api/static/
+!web/package.json
+!web/pnpm-lock.yaml
+!web/pnpm-workspace.yaml
+!web/astro.config.mjs
+!web/tsconfig.json
+!web/orval.config.ts
+!web/public/favicon.svg
+# web/src/ は .gitignore と同じく拡張子で絞り、置いたままの secret などを build に渡さない
+!web/src/**/*.ts
+!web/src/**/*.tsx
+!web/src/**/*.astro
+!web/src/**/*.css
+web/src/api/generated.ts
+# 拡張子で許可しても、.gitignore と同じく secret の名前のファイルと生成物は渡さない
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*key.json
+**/__pycache__
+**/tmp/
+**/.tmp/
