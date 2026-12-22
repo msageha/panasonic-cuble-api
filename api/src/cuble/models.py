@@ -1,10 +1,19 @@
 """Panasonic のクラウドとの間でやりとりするデータと、それを解読した結果。"""
 
+from collections.abc import Iterable
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    Field,
+    StringConstraints,
+    model_validator,
+)
+
+from cuble.errors import CubleSettingError
 
 
 class Tokens(BaseModel):
@@ -36,6 +45,10 @@ type Epc = Annotated[str, StringConstraints(to_upper=True, pattern=r"^[0-9A-Fa-f
 # 値は、機種の仕様では意味の決まっていない property の項目で空になる。
 type Hex = Annotated[
     str, StringConstraints(to_upper=True, pattern=r"^([0-9A-Fa-f]{2})*$")
+]
+# 機器に書く値。空の値は書けないので、Hex と違い 1 byte 以上にする。
+type WritableHex = Annotated[
+    str, StringConstraints(to_upper=True, pattern=r"^([0-9A-Fa-f]{2})+$")
 ]
 
 
@@ -113,6 +126,161 @@ class CloudModel(BaseModel):
 
 class CloudModels(BaseModel):
     devices: list[CloudModel] = Field(description="条件に合う機種")
+
+
+class CloudSupply(BaseModel):
+    id: str = Field(description="銘柄の ID")
+    name: str = Field(description="銘柄の名前。改行 (CRLF) を含みうる")
+    for_laundry_name: Annotated[
+        str, StringConstraints(to_upper=True, pattern=r"^[0-9A-Fa-f]{64}$")
+    ] = Field(
+        description="機器に書く銘柄の値 (UTF-16BE を 32 byte に NUL で埋めたもの)"
+    )
+    input_amount: int = Field(ge=0, le=0xFF, description="1 回の投入量 (ml)")
+    recommended_rinse_times: int | None = Field(
+        default=None, description="推奨のすすぎの回数。洗剤にだけ付く"
+    )
+
+
+class CloudSupplies(BaseModel):
+    detergent: list[CloudSupply] = Field(description="洗剤の銘柄")
+    softener: list[CloudSupply] = Field(description="柔軟剤の銘柄")
+
+
+class CloudControlCommand(BaseModel):
+    id: Epc = Field(description="property の番号")
+    params: list[CloudParam] | None = Field(
+        default=None, description="読み取りでは値。書き込みの応答では null"
+    )
+
+
+class CloudControlResult(BaseModel):
+    cmd_result: bool = Field(description="機器が要求を受け付けた")
+    status_code: str | None = Field(default=None, description="クラウドの処理の結果")
+    cmds: list[CloudControlCommand] = Field(description="要求した property ごとの結果")
+
+
+class CloudControlResults(BaseModel):
+    results: list[CloudControlResult] = Field(
+        min_length=1, max_length=1, description="送った要求ごとの結果"
+    )
+
+
+class CloudCourseInfo(BaseModel):
+    value: Hex = Field(description="property の値 (コースならコースの値)")
+    wash_dry_course_code: str = Field(
+        description="コースの種類 (01: 洗濯から乾燥まで、02: 洗濯、03: 乾燥のみ等)"
+    )
+    wash_dry_course_description: str | None = Field(
+        default=None, description="コースの説明"
+    )
+    specifiable_time: int = Field(
+        ge=0, description="予約で、今から終了までに空ける時間 (分)"
+    )
+    app_available: bool = Field(description="アプリから運転を始められる")
+    related_cmd_id: str = Field(
+        description="コースと合わせて書くサブモードの property の番号。無ければ空"
+    )
+    detergent_input_mode: int = Field(description="洗剤の投入方法の種類")
+    softener_input_mode: int = Field(description="柔軟剤の投入方法の種類")
+
+
+class CloudCommandInfo(BaseModel):
+    id: Epc = Field(description="問い合わせた property の番号")
+    params: list[CloudCourseInfo] = Field(description="値ごとの情報")
+
+
+class CloudCommandInfos(BaseModel):
+    cmd_infos: list[CloudCommandInfo] = Field(description="property ごとの情報")
+
+
+class CloudCustomerCourse(BaseModel):
+    id: int = Field(description="わが家流コースの ID")
+    name: str = Field(description="わが家流コースの名前")
+    modify_date: str | None = Field(default=None, description="更新日時")
+    cmds: list[CloudProperty] = Field(description="運転の細かい設定")
+
+    def command_values(self) -> dict[str, str]:
+        """運転の細かい設定を、機器に書く property の番号と値にする。"""
+        # 空の値は書けないので、値の無い設定として除く。
+        return {
+            cmd.id: cmd.params[0].value
+            for cmd in self.cmds
+            if cmd.params and cmd.params[0].value
+        }
+
+
+class CloudCustomerCourses(BaseModel):
+    courses: list[CloudCustomerCourse] = Field(description="登録したわが家流コース")
+
+
+class CloudViewParam(BaseModel):
+    value: WritableHex = Field(description="選べる値")
+    name: str = Field(default="", description="値の表示名")
+    cmd: CloudProperty | None = Field(
+        default=None, description="この値と合わせて書く property の値"
+    )
+    action: str | None = Field(
+        default=None, description="この値を選んだ後に続けて選ぶ dialog の ID"
+    )
+
+
+class CloudViewCommand(BaseModel):
+    id: Epc = Field(description="property の番号")
+    name: str = Field(default="", description="選択肢の群の表示名")
+    params: list[CloudViewParam] = Field(description="選べる値")
+
+
+class CloudViewDialog(BaseModel):
+    id: str = Field(description="dialog の ID")
+    name: str = Field(default="", description="表示名")
+    unit: str = Field(default="", description="値の単位")
+    cmds: list[CloudViewCommand] = Field(description="選べる値の群")
+
+
+class CloudViewCondition(BaseModel):
+    cmds: list[CloudProperty] | None = Field(
+        default=None,
+        description="この条件に当たる、ほかの設定の値。無ければ常に当たる",
+    )
+    available: bool = Field(description="項目を設定に含める")
+    dialog_id: str | None = Field(default=None, description="値を選ぶ dialog の ID")
+
+
+class CloudViewController(BaseModel):
+    item_id: str = Field(description="項目の ID")
+    conditions: list[CloudViewCondition] = Field(description="先に当たるものを使う条件")
+
+
+class CloudViewState(BaseModel):
+    status: list[CloudProperty] = Field(description="この状態に当たる設定の値")
+    controllers: list[CloudViewController] = Field(description="項目ごとの条件")
+
+
+class CloudViewDefault(BaseModel):
+    cmds: list[CloudProperty] = Field(
+        default_factory=list, description="項目の既定の値"
+    )
+
+
+class CloudViewItem(BaseModel):
+    id: str = Field(description="項目の ID")
+    name: str = Field(description="項目の表示名")
+    default: CloudViewDefault = Field(description="既定の値")
+
+
+class CloudViewValidation(BaseModel):
+    error_message: str = Field(description="組み合わせを拒むときの文言")
+    cmds: list[CloudProperty] = Field(description="拒む組み合わせ")
+
+
+class CloudCustomView(BaseModel):
+    states: list[CloudViewState] = Field(
+        min_length=1, description="設定の値で切り替わる状態"
+    )
+    dialogs: list[CloudViewDialog] = Field(description="値を選ぶ dialog")
+    items: list[CloudViewItem] = Field(description="設定の項目")
+    validations: list[CloudViewValidation] = Field(description="拒む組み合わせ")
 
 
 class CloudNotice(BaseModel):
@@ -198,6 +366,18 @@ class ApplianceModel(BaseModel):
     rinse_course_name: str = Field(description="すすぎの基準のコースの名前")
     protocol: str = Field(description="機器との通信の方式")
     properties: list[PropertySpec] = Field(description="機種が扱う property。番号の順")
+
+    def check_writable(self, ids: Iterable[str]) -> None:
+        """
+        Raises:
+            CubleSettingError: 機種がクラウドから書けない property を含むとき。
+
+        """
+        writable = {spec.id for spec in self.properties if spec.writable}
+        unwritable = sorted(set(ids) - writable)
+        if unwritable:
+            msg = f"the appliance model does not accept writing {', '.join(unwritable)}"
+            raise CubleSettingError(msg)
 
 
 class PropertyValue(BaseModel):
@@ -313,6 +493,235 @@ class ApplianceStatus(BaseModel):
     properties: list[PropertyValue] = Field(
         description="機器が返したすべての property。番号の順"
     )
+
+    def property_value(self, id_: str) -> str | None:
+        """機器が返した property の値。空の値は機器に書き戻せないので、返していないものとして None にする。"""
+        for prop in self.properties:
+            if prop.id == id_:
+                return prop.value or None
+        return None
+
+
+class SupplyBrand(BaseModel):
+    """自動投入に設定できる洗剤・柔軟剤の銘柄。"""
+
+    id: str = Field(description="銘柄の ID。設定の変更で銘柄を選ぶのに使う")
+    name: str = Field(description="銘柄の名前。改行 (CRLF) を含みうる")
+    amount_ml: int = Field(
+        description="1 回の投入量 (ml)。amount_adjustable の銘柄では、量を指定しないときの値"
+    )
+    amount_adjustable: bool = Field(
+        description="量を指定できる (「その他」の銘柄)。ほかの銘柄の量は amount_ml に決まっている"
+    )
+    recommended_rinse_times: int | None = Field(
+        description="推奨のすすぎの回数。柔軟剤では null"
+    )
+
+
+class SupplyBrands(BaseModel):
+    """自動投入に設定できる銘柄の一覧。Panasonic のクラウドが返す順。"""
+
+    detergents: list[SupplyBrand] = Field(description="洗剤の銘柄")
+    softeners: list[SupplyBrand] = Field(description="柔軟剤の銘柄")
+
+
+class SupplyChoice(BaseModel):
+    """自動投入に設定する銘柄。"""
+
+    brand_id: str = Field(description="銘柄の ID (`GET /api/supply-brands` の id)")
+    amount_ml: int | None = Field(
+        default=None,
+        ge=3,
+        le=30,
+        description="1 回の投入量 (ml)。amount_adjustable の銘柄にだけ指定でき、省くとその銘柄の amount_ml",
+    )
+
+
+class SupplySettings(BaseModel):
+    """洗剤・柔軟剤の自動投入の設定の変更。省いた項目は今の設定のまま変えない。"""
+
+    detergent: SupplyChoice | None = Field(default=None, description="洗剤")
+    softener: SupplyChoice | None = Field(default=None, description="柔軟剤")
+    rinse_times: Literal[1, 2] | None = Field(
+        default=None, description="すすぎの回数 (自動投入を使うコースでの回数)"
+    )
+
+    @model_validator(mode="after")
+    def _require_change(self) -> Self:
+        if (
+            self.detergent is None
+            and self.softener is None
+            and self.rinse_times is None
+        ):
+            msg = "specify at least one of detergent, softener and rinse_times"
+            raise ValueError(msg)
+        return self
+
+
+class Course(BaseModel):
+    """機種のコース。"""
+
+    code: str = Field(description="コースの値 (16 進 2 桁)。運転の開始に使う")
+    name: str | None = Field(description="コースの名前。機種の仕様に無ければ null")
+    kind: CourseKind | None = Field(
+        description="コースの種類。既知の種類でなければ null"
+    )
+    description: str | None = Field(description="コースの説明。無ければ null")
+    startable: bool = Field(description="アプリから運転を始められる")
+    reservation_lead_minutes: int = Field(
+        description="予約で、今から終了までに最低限空ける時間 (分)。今にこの時間を足して 10 分単位に切り上げた時刻から後を、終了時刻に指定できる。0 のコースは予約できない"
+    )
+    my_home: bool = Field(
+        description="わが家流のコースで、運転の細かい設定 (わが家流の設定) を指定できる"
+    )
+    detergent_auto: bool = Field(description="洗剤の自動投入を使える")
+    softener_auto: bool = Field(description="柔軟剤の自動投入を使える")
+
+
+class Courses(BaseModel):
+    courses: list[Course] = Field(description="コース。クラウドが返す順")
+
+
+class InputLevel(StrEnum):
+    """
+    1 回の運転での洗剤・柔軟剤の投入。
+
+    - manual: 自動投入しない (手動で入れる)
+    - less: 少なめ
+    - normal: 標準
+    - more: 多め
+    """
+
+    MANUAL = "manual"
+    LESS = "less"
+    NORMAL = "normal"
+    MORE = "more"
+
+
+class CommandValue(BaseModel):
+    """機器の property の値。"""
+
+    id: Epc = Field(description="property の番号 (EPC、16 進 4 桁)")
+    value: WritableHex = Field(description="値 (16 進の文字列)")
+
+
+class MyHomeChoice(BaseModel):
+    label: str = Field(description="選択肢の表示名")
+    values: list[CommandValue] = Field(
+        description="この選択肢で書く property の値。設定に指定するときは、この値をすべて含める"
+    )
+
+
+class MyHomeItem(BaseModel):
+    """わが家流の設定の項目 (洗い・すすぎ・脱水・乾燥等)。"""
+
+    id: str = Field(description="項目の ID")
+    name: str = Field(description="項目の名前")
+    choices: list[MyHomeChoice] = Field(
+        description="選べる値。ほかの項目の値によって、選べるものと項目を設定に含めるかが変わる (サーバーが検査する)"
+    )
+    default: list[CommandValue] = Field(description="指定しないときの値")
+
+
+class MyHomeOptions(BaseModel):
+    """わが家流の設定で選べる項目と値。"""
+
+    items: list[MyHomeItem] = Field(description="項目")
+
+
+class MyHomeCourse(BaseModel):
+    """登録したわが家流コース。"""
+
+    id: str = Field(description="わが家流コースの ID")
+    name: str = Field(description="名前")
+    modified_at: str | None = Field(description="更新日時 (クラウドの表記のまま)")
+    settings: list[CommandValue] = Field(description="運転の細かい設定")
+    summary: list[str] = Field(description="設定を項目ごとに読める形にしたもの")
+
+
+class MyHomeCourses(BaseModel):
+    courses: list[MyHomeCourse] = Field(description="登録したわが家流コース")
+
+
+class MyHomeCourseInput(BaseModel):
+    """わが家流コースの登録・更新の内容。"""
+
+    name: str = Field(min_length=1, max_length=10, description="名前 (1〜10 文字)")
+    settings: list[CommandValue] = Field(
+        description="運転の細かい設定。`my-home-options` の選択肢の values を項目ごとに並べる。省いた項目は既定の値"
+    )
+
+
+class StartOperation(BaseModel):
+    """新しく運転を始めるか、終了時刻を指定して予約する。"""
+
+    action: Literal["start"] = Field(description="操作の種類")
+    course_code: Annotated[
+        str, StringConstraints(to_upper=True, pattern=r"^[0-9A-Fa-f]{2}$")
+    ] = Field(description="コースの値 (`GET .../courses` の code)")
+    finish_at: AwareDatetime | None = Field(
+        default=None,
+        description="予約する終了時刻 (タイムゾーン付き、24 時間以内)。省くとすぐに始める",
+    )
+    detergent: InputLevel | None = Field(
+        default=None,
+        description="洗剤の投入。省くと機器の今の設定。自動投入を使えないコースでは手動になる",
+    )
+    softener: InputLevel | None = Field(
+        default=None,
+        description="柔軟剤の投入。省くと機器の今の設定。自動投入を使えないコースでは手動になる",
+    )
+    my_home_course_id: str | None = Field(
+        default=None,
+        description="わが家流のコースで使う、登録したわが家流コースの ID",
+    )
+    my_home_settings: list[CommandValue] | None = Field(
+        default=None,
+        description="わが家流のコースで使う、登録せずに指定する運転の細かい設定 (`my-home-options` の選択肢の values)",
+    )
+
+    @model_validator(mode="after")
+    def _one_my_home(self) -> Self:
+        if self.my_home_course_id is not None and self.my_home_settings is not None:
+            msg = "specify either my_home_course_id or my_home_settings, not both"
+            raise ValueError(msg)
+        return self
+
+
+class StartNowOperation(BaseModel):
+    """予約した運転を、終了時刻を待たずにすぐ始める。"""
+
+    action: Literal["start_now"] = Field(description="操作の種類")
+
+
+class CancelReservationOperation(BaseModel):
+    """予約を取り消す。"""
+
+    action: Literal["cancel_reservation"] = Field(description="操作の種類")
+
+
+class RescheduleOperation(BaseModel):
+    """予約した運転の終了時刻を変える。"""
+
+    action: Literal["reschedule"] = Field(description="操作の種類")
+    finish_at: AwareDatetime = Field(
+        description="新しい終了時刻 (タイムゾーン付き、24 時間以内)"
+    )
+
+
+type Operation = Annotated[
+    StartOperation
+    | StartNowOperation
+    | CancelReservationOperation
+    | RescheduleOperation,
+    Field(discriminator="action"),
+]
+
+
+class NoticeRead(BaseModel):
+    """既読にするお知らせ。"""
+
+    notice_id: str = Field(min_length=1, description="お知らせの ID")
 
 
 class Notice(BaseModel):

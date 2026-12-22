@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Panasonic のドラム式洗濯機 cuble の状態を読む REST サーバー (FastAPI + pydantic、Python 3.14、uv) と、ブラウザで使う Web UI (`web/`)。洗濯機は LAN に API を開いていないので、公式アプリ「スマホで洗濯」のクラウドの API (`app.wad.apws.panasonic.com/laundry/v5`) から読む。認証は Auth0 の token で、サーバーがクラウドの API を最初に呼ぶ要求のときと refresh token の失効時に、アカウントのメールアドレスとパスワードでログインして得て、メモリにだけ持つ。
+Panasonic のドラム式洗濯機 cuble の状態を読み、運転の開始・予約とわが家流コース・洗剤と柔軟剤の自動投入の設定を扱う REST サーバー (FastAPI + pydantic、Python 3.14、uv) と、ブラウザで使う Web UI (`web/`)。洗濯機は LAN に API を開いていないので、公式アプリ「スマホで洗濯」のクラウドの API (`app.wad.apws.panasonic.com/laundry/v5`) を経由する。認証は Auth0 の token で、サーバーがクラウドの API を最初に呼ぶ要求のときと refresh token の失効時に、アカウントのメールアドレスとパスワードでログインして得て、メモリにだけ持つ。
 使い方と endpoint は README.md、コードの構成・ツール・CI・依存の更新・リポジトリ設定は docs/development.md を参照する。
 API サーバーの Python のプロジェクト (`pyproject.toml`・`uv.lock`・`.python-version`・`src/`) は `api/` の下にある。以下でこれらと `.venv` を指すパスは `api/` からの相対パス。
 Web UI (Astro + React、pnpm) は build した静的ファイルを API サーバーが `/static/` で配信する (`/` は `/static/` へ redirect する)。`/docs` の Swagger UI も、CDN からではなく、web の build が `static/swagger-ui/` に置く `swagger-ui-dist` のファイルを読む。

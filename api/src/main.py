@@ -16,6 +16,9 @@ from cuble.errors import (
     CubleApplianceNotFoundError,
     CubleAuthError,
     CubleLoginDeferredError,
+    CubleMyHomeCourseNotFoundError,
+    CubleSettingError,
+    CubleStateError,
     CubleTimeoutError,
 )
 from cuble.settings import get_settings
@@ -49,7 +52,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 app = FastAPI(
     title="Panasonic cuble API",
     version="0.1.0",
-    description="Panasonic のドラム式洗濯機 cuble の状態を、Panasonic のクラウドから読む API。",
+    description="Panasonic のドラム式洗濯機 cuble の状態を読み、運転の開始・予約と、わが家流コース・洗剤と柔軟剤の自動投入の設定を扱う API。Panasonic のクラウドを経由する。",
     lifespan=lifespan,
     # 既定の /docs と /redoc は、版も中身も固定しない CDN の script を API と同じ origin で動かすので使わない。
     # /docs は下の swagger_ui が返し、web UI のビルドに含めた Swagger UI を読む。
@@ -66,6 +69,32 @@ async def appliance_not_found(
     return JSONResponse(
         {"detail": f"appliance {exc} is not registered to the account"},
         status_code=status.HTTP_404_NOT_FOUND,
+    )
+
+
+@app.exception_handler(CubleMyHomeCourseNotFoundError)
+async def my_home_course_not_found(
+    _request: Request, exc: CubleMyHomeCourseNotFoundError
+) -> JSONResponse:
+    return JSONResponse(
+        {"detail": f"my-home course {exc} is not registered"},
+        status_code=status.HTTP_404_NOT_FOUND,
+    )
+
+
+@app.exception_handler(CubleStateError)
+async def state_conflict(_request: Request, exc: CubleStateError) -> JSONResponse:
+    return JSONResponse(
+        {"detail": f"the appliance cannot take the operation now: {exc}"},
+        status_code=status.HTTP_409_CONFLICT,
+    )
+
+
+@app.exception_handler(CubleSettingError)
+async def setting_rejected(_request: Request, exc: CubleSettingError) -> JSONResponse:
+    return JSONResponse(
+        {"detail": f"cannot apply the request to the appliance: {exc}"},
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
     )
 
 

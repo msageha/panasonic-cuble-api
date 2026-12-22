@@ -6,6 +6,7 @@ property の番号 (EPC) と値は ECHONET Lite の洗濯乾燥機クラスに P
 (時間・文字列・異常の番号) の読み方は、公式アプリ「スマホで洗濯」の実装に合わせている。
 """
 
+from cuble import epc
 from cuble.models import (
     ApplianceModel,
     ApplianceStatus,
@@ -22,10 +23,7 @@ from cuble.models import (
 _OPERATING_STATE = "0080"
 _ERROR_CODE = "0086"
 _ERROR_OCCURRED = "0088"
-_RESERVATION = "0090"
-_RESERVATION_FINISH = "0092"
 _DOOR = "00B0"
-_COURSE = "00D0"
 _WASHING_REMAINING = "00DB"
 _DRYING_REMAINING = "00DC"
 _STAGE = "00E2"
@@ -36,10 +34,6 @@ _REMOTE_CONTROL = "0100"
 _ACTION_MODE = "0120"
 _PROGRESS = "0121"
 _STEP_REMAINING = "0124"
-_DETERGENT_BRAND = "0130"
-_SOFTENER_BRAND = "0131"
-_DETERGENT_MODE = "0132"
-_SOFTENER_MODE = "0133"
 _DETERGENT_TANK = "0136"
 _SOFTENER_TANK = "0137"
 
@@ -130,12 +124,12 @@ def decode_status(
         return None
 
     state = _state(values)
-    reserved = values.get(_RESERVATION) == "41"
+    reserved = values.get(epc.RESERVATION) == epc.RESERVATION_ON
     # 機器は運転していないときも最後のコース・工程・進行・残り時間を返し続けるので、今の状態と食い違う値は要約に入れない
     # (電源が切れているのに「乾燥中」と読ませない)。元の値は properties に残る。
     powered = state not in {OperationState.OFF, OperationState.UNAVAILABLE}
     operating = state in {OperationState.RUNNING, OperationState.PAUSED}
-    course = values.get(_COURSE) if powered else None
+    course = values.get(epc.COURSE) if powered else None
 
     def minutes_while_operating(id_: str) -> int | None:
         return _minutes(values.get(id_)) if operating else None
@@ -145,7 +139,7 @@ def decode_status(
         stage=label(_STAGE) if powered else None,
         progress=label(_PROGRESS) if state == OperationState.RUNNING else None,
         course_code=course,
-        course=label(_COURSE) if powered else None,
+        course=label(epc.COURSE) if powered else None,
         course_kind=_course_kind(course),
         remaining_minutes=minutes_while_operating(_REMAINING),
         washing_remaining_minutes=minutes_while_operating(_WASHING_REMAINING),
@@ -158,17 +152,17 @@ def decode_status(
         reservation_start_in_minutes=_minutes(values.get(_RESERVATION_START))
         if reserved
         else None,
-        reservation_finish_in_minutes=_minutes(values.get(_RESERVATION_FINISH))
+        reservation_finish_in_minutes=_minutes(values.get(epc.RESERVATION_FINISH))
         if reserved
         else None,
         detergent=SupplyStatus(
-            mode=label(_DETERGENT_MODE),
-            brand=_text(values.get(_DETERGENT_BRAND)),
+            mode=label(epc.DETERGENT_MODE),
+            brand=_text(values.get(epc.DETERGENT_BRAND)),
             tank_low=_flag(values.get(_DETERGENT_TANK), on="01", off="00"),
         ),
         softener=SupplyStatus(
-            mode=label(_SOFTENER_MODE),
-            brand=_text(values.get(_SOFTENER_BRAND)),
+            mode=label(epc.SOFTENER_MODE),
+            brand=_text(values.get(epc.SOFTENER_BRAND)),
             tank_low=_flag(values.get(_SOFTENER_TANK), on="01", off="00"),
         ),
         properties=[
@@ -192,7 +186,7 @@ def _state(values: dict[str, str]) -> OperationState:
     if values.get(_ERROR_OCCURRED) == "41":
         return OperationState.ERROR
     if stage == _WAITING_STAGE:
-        reserved = values.get(_RESERVATION) == "41"
+        reserved = values.get(epc.RESERVATION) == epc.RESERVATION_ON
         return OperationState.RESERVED if reserved else OperationState.WAITING
     return _STAGE_STATES.get(stage or "", OperationState.UNKNOWN)
 
