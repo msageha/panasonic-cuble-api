@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/msageha/panasonic-cuble-api/actions/workflows/ci.yaml/badge.svg?event=pull_request)](https://github.com/msageha/panasonic-cuble-api/actions/workflows/ci.yaml)
 
-Panasonic のドラム式洗濯機 **cuble** の状態 (運転の状態・工程・コース・残り時間・扉・洗剤の残量など) を HTTP で読む REST サーバーと、ブラウザで使う web UI です。洗濯機の状態を変える操作はできません。
+Panasonic のドラム式洗濯機 **cuble** の状態 (運転の状態・工程・コース・残り時間・扉・洗剤の残量など) を HTTP で読む REST サーバーと、ブラウザで使う web UI です。API からは、運転の開始・予約、わが家流コースの登録、洗剤・柔軟剤の自動投入の設定 (銘柄・量・すすぎの回数) もできます。
 
-洗濯機は LAN に API を開いておらず、Panasonic のクラウドとだけ通信します。このサーバーは、公式アプリ「スマホで洗濯」が使うクラウドの API から、アプリと同じ Panasonic のアカウント (CLUB Panasonic) で状態を読みます。洗濯機を「スマホで洗濯」アプリに登録してあることが前提です。
+洗濯機は LAN に API を開いておらず、Panasonic のクラウドとだけ通信します。このサーバーは、公式アプリ「スマホで洗濯」が使うクラウドの API から、アプリと同じ Panasonic のアカウント (CLUB Panasonic) で状態を読み、設定を変えます。洗濯機を「スマホで洗濯」アプリに登録してあることが前提です。
 
 ```mermaid
 flowchart LR
@@ -12,6 +12,7 @@ flowchart LR
     client["クライアント<br>(curl・Home Assistant など)"] -- "HTTP /api/*" --> server
     server -- HTTPS --> cloud["Panasonic のクラウド"]
     unit["cuble"] -- 状態 --> cloud
+    cloud -- 運転の操作・設定 --> unit
 ```
 
 ## 起動
@@ -47,13 +48,21 @@ mise install   # ツールと Python・web UI の依存を入れ、git hooks を
 
 ### endpoint
 
-| endpoint                                     | 返すもの                                                          |
-| -------------------------------------------- | ----------------------------------------------------------------- |
-| `GET /api/health`                            | サーバーが応答できること (クラウドには問い合わせない)             |
-| `GET /api/appliances`                        | アカウントに登録した洗濯機の一覧 (ID・名前・品番・購入情報・機能) |
-| `GET /api/appliances/{appliance_id}/status`  | 今の状態の要約と、機器が返したすべての property の値と意味        |
-| `GET /api/appliances/{appliance_id}/model`   | 機種の仕様 (扱う property と、その値の意味)                       |
-| `GET /api/appliances/{appliance_id}/notices` | アプリの「お知らせ」(`offset`・`limit` で範囲を指定する)          |
+| endpoint                                                                                         | 内容                                                                                        |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `GET /api/health`                                                                                | サーバーが応答できること (クラウドには問い合わせない)                                       |
+| `GET /api/appliances`                                                                            | アカウントに登録した洗濯機の一覧 (ID・名前・品番・購入情報・機能)                           |
+| `GET /api/appliances/{appliance_id}/status`                                                      | 今の状態の要約と、機器が返したすべての property の値と意味 (`live=true` で機器から直接読む) |
+| `GET /api/appliances/{appliance_id}/model`                                                       | 機種の仕様 (扱う property と、その値の意味)                                                 |
+| `GET /api/appliances/{appliance_id}/notices`                                                     | アプリの「お知らせ」(`offset`・`limit` で範囲を指定する)                                    |
+| `POST /api/appliances/{appliance_id}/notices/read`                                               | お知らせを既読にする                                                                        |
+| `GET /api/appliances/{appliance_id}/courses`                                                     | コースの一覧 (アプリから始められるか・予約で空ける時間・わが家流の設定を指定できるか)       |
+| `POST /api/appliances/{appliance_id}/operation`                                                  | 運転の開始・予約、予約した運転の即時の開始、予約の取り消しと終了時刻の変更                  |
+| `GET /api/appliances/{appliance_id}/courses/{course_code}/my-home-options`                       | わが家流の設定 (洗い・すすぎ・脱水・乾燥等) で選べる項目と値                                |
+| `GET`・`POST /api/appliances/{appliance_id}/courses/{course_code}/my-home-courses`               | 登録したわが家流コースの一覧・登録                                                          |
+| `PUT`・`DELETE /api/appliances/{appliance_id}/courses/{course_code}/my-home-courses/{course_id}` | わが家流コースの変更・削除                                                                  |
+| `GET /api/supply-brands`                                                                         | 洗剤・柔軟剤の自動投入に設定できる銘柄の一覧                                                |
+| `POST /api/appliances/{appliance_id}/supply-settings`                                            | 洗剤・柔軟剤の自動投入の銘柄と量、すすぎの回数を変える                                      |
 
 `appliance_id` は `/`・`+`・`=` を含みうるので、パスに入れるときは URL encode します。
 
@@ -97,11 +106,38 @@ curl -s "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/s
 
 `state` は `off`・`unavailable`・`error`・`running`・`paused`・`finished`・`reserved`・`waiting`・`unknown` のいずれかです。機器は運転していないときも最後のコース・工程・残り時間を返し続けるので、要約では、電源が切れている・通信できない (`off`・`unavailable`) ときはコースと工程を、運転中 (`running`) でないときは `progress` を、運転中・一時停止中 (`paused`) でないときは残り時間を `null` にします。`properties` には、機器が返した ECHONET Lite 形式の property (番号・名前・16 進の値・値の意味) がすべて入ります。名前と値の意味は、クラウドが返す機種の仕様から引くので、仕様に無い property では `null` です。
 
+### 運転を始める・予約する
+
+`POST /api/appliances/{appliance_id}/operation` の `action` で操作を選びます。運転の開始・予約は、本体で遠隔操作を許可している (本体の「遠隔」が点灯している) ときだけ受け付けます。
+
+```sh
+# コースの code を確かめる
+curl -s "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/courses"
+# おまかせ (洗濯～乾燥) を予約する (終了時刻は 24 時間以内にする)
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"action": "start", "course_code": "21", "finish_at": "2026-12-23T07:00:00+09:00"}' \
+  "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/operation"
+```
+
+操作の種類、受け付ける機器の状態、予約の終了時刻の規則、わが家流コースの使い方は [docs/operation.md](docs/operation.md) にあります。
+
+### 洗剤・柔軟剤の設定を変える
+
+銘柄は `GET /api/supply-brands` の一覧 (Panasonic のクラウドが返す、公式アプリと同じ一覧) から `id` で選びます。量は銘柄ごとに決まっていて、`amount_adjustable` が `true` の「その他」の銘柄にだけ `amount_ml` (3〜30 ml) を指定できます。省いた項目 (`detergent`・`softener`・`rinse_times`) は今の設定のまま変えません。
+
+```sh
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"detergent": {"brand_id": "290981", "amount_ml": 12}, "rinse_times": 1}' \
+  "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/supply-settings"
+```
+
+機器が設定を受け付けると 204 を返します。銘柄を変えると、公式アプリと同じく投入モードも変わります (「未設定」なら手動投入、ほかの銘柄なら設定した量での自動投入)。本体で選べる銘柄の一部は一覧に無いので、本体で設定した銘柄は、この API で同じ銘柄に設定し直せないことがあります。一覧に無い銘柄・量を指定できない銘柄への量の指定・機種が書けない設定には、機器へ送らずに 422 を返します。504 のときは機器に設定が届いたかが分からないので、`status` で確かめます。
+
 クラウドの API がエラーを返したときや、つながらないときは 502、期限までに応答しないときは 504 を返します。クラウドに問い合わせる endpoint は、問い合わせが何回続いても 25 秒で打ち切って 504 を返します。打ち切った後も、その要求が始めた token の更新とログインは最後まで行い、その結果 (ログインの拒否や、次に試すまでの間隔を含む) を後の要求に使います。
 
 ## 注意
 
-- 認証はありません。Docker で起動したこのサーバーは、LAN 内の誰でも呼び出せ、洗濯機の状態と、アプリで登録した購入情報・届いたお知らせを読めます。LAN の外に公開するときは、認証を持つ reverse proxy を手前に置き、このサーバーの port には proxy からしか届かないようにしてください。web UI は `/static/` と `/api/` をホストの直下に置く前提なので、proxy ではパスを前置せずに公開してください。
+- 認証はありません。Docker で起動したこのサーバーは、LAN 内の誰でも呼び出せ、洗濯機の状態と、アプリで登録した購入情報・届いたお知らせを読み、運転を始め・予約し、わが家流コースと洗剤・柔軟剤の自動投入の設定を変えられます。本体で遠隔操作を許可している間は、洗濯機が LAN 内からの要求で動き出すことを前提に置き場所と運用を決めてください。LAN の外に公開するときは、認証を持つ reverse proxy を手前に置き、このサーバーの port には proxy からしか届かないようにしてください。web UI は `/static/` と `/api/` をホストの直下に置く前提なので、proxy ではパスを前置せずに公開してください。
 
 ## 開発
 

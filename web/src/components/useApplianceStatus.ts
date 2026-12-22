@@ -37,7 +37,7 @@ export function useApplianceStatus(applianceId: string): ApplianceStatusState {
     lastReadStartedAt.current = performance.now();
     setLoading(true);
     try {
-      const next = await getAppliancesApplianceIdStatus(applianceId, {
+      const next = await getAppliancesApplianceIdStatus(applianceId, undefined, {
         signal: controller.signal,
       });
       // 応答を受け取った後に打ち切られたときは、より新しい読み取りの結果を上書きしない。

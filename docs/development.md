@@ -12,10 +12,12 @@ api/
   uv.lock
   .python-version
   src/
-    cuble/       Panasonic のクラウドから洗濯機の情報を読むクライアント (FastAPI に依存しない)
+    cuble/       Panasonic のクラウドを通して洗濯機の情報を読み、設定を変えるクライアント (FastAPI に依存しない)
       auth.py      Auth0 でのログインと token の更新
       client.py    クラウドの API の呼び出し
-      status.py    property の値の解読と運転の状態の判定
+      status.py    property の値の解読・組み立てと運転の状態の判定
+      courses.py   コースの一覧と、運転の開始・予約等の操作の組み立て
+      my_home.py   わが家流コースの運転の細かい設定の検査と表示
       models.py    クラウドとやりとりするデータと、このサーバーが返す形
       settings.py  環境変数 (CUBLE_USER_ID・CUBLE_PASSWORD)
       errors.py    例外 (main.py が HTTP status に変換する)
