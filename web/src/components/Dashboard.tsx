@@ -5,6 +5,7 @@ import { MyHomePanel } from "@/components/MyHomePanel";
 import { NoticesPanel } from "@/components/NoticesPanel";
 import { OperationPanel } from "@/components/OperationPanel";
 import { PropertiesPanel } from "@/components/PropertiesPanel";
+import { RunsPanel } from "@/components/RunsPanel";
 import { Spinner } from "@/components/Spinner";
 import { Alerts, StatusPanel, SupplyPanel } from "@/components/StatusPanel";
 import { useApplianceStatus } from "@/components/useApplianceStatus";
@@ -201,6 +202,8 @@ function ApplianceView({ appliance }: { appliance: Appliance }) {
       ) : null}
       {firstLoad ? <Placeholder /> : null}
       <MyHomePanel applianceId={appliance.appliance_id} courses={courses} />
+      {/* 記録は Panasonic のクラウドではなく記録先から読むので、状態を読めないときも出す。 */}
+      <RunsPanel applianceId={appliance.appliance_id} />
       {/* お知らせは状態とは別に読むので、状態を読めないときも出す。 */}
       <NoticesPanel applianceId={appliance.appliance_id} />
       {status !== null && <PropertiesPanel properties={status.properties} />}

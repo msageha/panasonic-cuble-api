@@ -138,13 +138,14 @@ description = "Docker イメージ panasonic-cuble-api:latest を build する"
 run = "docker build -t panasonic-cuble-api:latest ."
 
 [tasks.run-image]
-description = "Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する"
+description = "Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する。環境変数 PROMETHEUS_URL を設定していれば渡す"
 depends = ["build-image"]
 # サーバーが Panasonic のアカウントにログインするので、fnox.toml の ID とパスワードを環境変数で渡す。
 # -e に値を書かず、fnox exec が設定した環境変数から渡す (値をコマンドラインに載せない)。
+# -e NAME (値なし) は設定されている変数だけを渡すので、未設定の PROMETHEUS_URL は渡らず、記録を出さない。
 run = """
 fnox exec -- docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -p 8000:8000 \\
-  -e CUBLE_USER_ID -e CUBLE_PASSWORD \\
+  -e CUBLE_USER_ID -e CUBLE_PASSWORD -e PROMETHEUS_URL \\
   panasonic-cuble-api:latest
 """
 

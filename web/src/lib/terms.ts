@@ -1,5 +1,12 @@
 import { ApiError } from "@/api/fetcher";
-import type { Course, CourseKind, InputLevel, OperationState } from "@/api/generated";
+import type {
+  Course,
+  CourseKind,
+  InputLevel,
+  OperationState,
+  Run,
+  RunRange,
+} from "@/api/generated";
 
 const HTTP_NOT_FOUND = 404;
 const HTTP_CONFLICT = 409;
@@ -40,6 +47,20 @@ export function courseLabel(course: Course): string {
     .filter((part) => part !== null)
     .join(" ");
 }
+
+/** 記録の運転のコース。コースの名前が分からなければ値で示す。 */
+export function runCourseLabel(run: Run): string {
+  const name =
+    run.course ?? (run.course_code === null ? "不明なコース" : `コース ${run.course_code}`);
+  const kind = run.course_kind === null ? null : COURSE_KIND_LABELS[run.course_kind];
+  return kind === null ? name : `${name} (${kind})`;
+}
+
+export const RUN_RANGE_LABELS: Record<RunRange, string> = {
+  "24h": "24 時間",
+  "7d": "7 日",
+  "30d": "30 日",
+};
 
 export const INPUT_LEVEL_LABELS: Record<InputLevel, string> = {
   manual: "自動投入しない (手で入れる)",
@@ -148,5 +169,20 @@ export function describeError(error: unknown): string {
       return "Panasonic のアカウントへのログインに失敗したので、しばらく試すのを控えています。しばらく待ってから、もう一度お試しください。";
     default:
       return "うまく表示できませんでした。画面を読み込み直してください。";
+  }
+}
+
+/** 記録の読み取りの失敗を文にする。502・504 は Panasonic のサービスではなく、記録している Prometheus とのやり取りの失敗。 */
+export function describeRunsError(error: unknown): string {
+  if (!(error instanceof ApiError) || error.status === 0) {
+    return describeError(error);
+  }
+  switch (error.status) {
+    case HTTP_BAD_GATEWAY:
+      return "洗濯の記録を読み取れませんでした。記録しているサーバー (Prometheus) の状態を確かめてください。";
+    case HTTP_GATEWAY_TIMEOUT:
+      return "洗濯の記録に接続できません。記録しているサーバー (Prometheus) が動いているか確かめてください。";
+    default:
+      return "洗濯の記録を読み取れませんでした。画面を読み込み直してください。";
   }
 }

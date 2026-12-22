@@ -2,7 +2,8 @@ import asyncio
 from collections.abc import Awaitable
 from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, Depends, Path, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from cuble.client import CubleClient
@@ -21,6 +22,9 @@ from cuble.models import (
     SupplyBrands,
     SupplySettings,
 )
+from metrics.client import PrometheusClient
+from metrics.exposition import CONTENT_TYPE, render
+from metrics.models import RunRange, Runs
 
 router = APIRouter(prefix="/api")
 
@@ -108,6 +112,20 @@ def _cuble(request: Request) -> CubleClient:
 Cuble = Annotated[CubleClient, Depends(_cuble)]
 
 
+def _prometheus(request: Request) -> PrometheusClient:
+    # main の lifespan が、PROMETHEUS_URL があれば PrometheusClient を、無ければ None を置く。
+    prometheus = cast("PrometheusClient | None", request.app.state.prometheus)
+    if prometheus is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="The laundry record is unavailable: PROMETHEUS_URL is not set",
+        )
+    return prometheus
+
+
+Prometheus = Annotated[PrometheusClient, Depends(_prometheus)]
+
+
 async def _within_deadline[T](call: Awaitable[T]) -> T:
     try:
         async with asyncio.timeout(_CLOUD_DEADLINE_SECONDS):
@@ -154,6 +172,33 @@ async def get_status(
     return await _within_deadline(cuble.status(appliance_id, live=live))
 
 
+@router.get(
+    f"{_APPLIANCE}/runs",
+    tags=["appliances"],
+    responses={
+        404: {"description": "`PROMETHEUS_URL` が未設定で、記録を読めない"},
+        502: {
+            "description": "Prometheus がエラーか不完全な結果を返したか、応答を解釈できない"
+        },
+        504: {"description": "Prometheus に接続できないか、期限までに応答しない"},
+    },
+)
+async def list_runs(
+    *,
+    appliance_id: str,
+    prometheus: Prometheus,
+    period: Annotated[
+        RunRange, Query(alias="range", description="今から遡る期間")
+    ] = RunRange.DAYS_7,
+) -> Runs:
+    """
+    洗濯機の運転の記録 (いつ・どのコースを・どれだけ運転したか) を、`/api/metrics` を scrape している Prometheus から読む。
+
+    Panasonic のクラウドには問い合わせないので、アカウントに無い機器の ID には 404 ではなく、記録の無い空の一覧を返す。
+    """
+    return await prometheus.runs(appliance_id, period=period)
+
+
 @router.get(f"{_APPLIANCE}/model", tags=["appliances"], responses=_APPLIANCE_ERRORS)
 async def get_model(*, appliance_id: str, cuble: Cuble) -> ApplianceModel:
     """洗濯機の機種の仕様 (扱う property と、その値の意味) を返す。"""
@@ -172,6 +217,23 @@ async def list_notices(
     return await _within_deadline(
         cuble.notices(appliance_id, offset=offset, limit=limit)
     )
+
+
+@router.get(
+    "/metrics",
+    tags=["appliances"],
+    response_class=PlainTextResponse,
+    responses={200: {"content": {CONTENT_TYPE: {}}}, **_CLOUD_ERRORS},
+)
+async def prometheus_metrics(cuble: Cuble) -> PlainTextResponse:
+    """アカウントの洗濯機ごとに、運転中か (運転中はそのコース) を Prometheus の text format で返す。"""
+
+    async def read() -> dict[str, ApplianceStatus]:
+        appliances = await cuble.appliances()
+        return {a.appliance_id: await cuble.status(a.appliance_id) for a in appliances}
+
+    statuses = await _within_deadline(read())
+    return PlainTextResponse(render(statuses), media_type=CONTENT_TYPE)
 
 
 @router.get("/supply-brands", tags=["supplies"], responses=_CLOUD_ERRORS)

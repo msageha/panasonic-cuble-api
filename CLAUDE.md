@@ -29,7 +29,7 @@ Python を扱う mise task (`dev`・`lint`・`format`・`clean`) は mise が `a
   - hadolint: `.hadolint.yaml` の `ignored` (Dockerfile 内の `# hadolint ignore=` は無効)。Dockerfile の `LABEL` を足すときは `.hadolint.yaml` の `label-schema` にも足す。
   - typos: `typos.toml`。
   - jactionlint・zizmor: 指摘は workflow を直して解消し、直せない誤検知だけを理由を添えた ignore コメントか `.github/jactionlint.yaml` で除外する。
-- `src/` の下は `api` (FastAPI 層)・`cuble` (Panasonic のクラウドとの通信を扱うクライアント)・`main.py` をトップレベルの名前で import する (`src.` は付けない)。層の依存は `pyproject.toml` の `[tool.importlinter]` が検査する。`api` → `cuble` の向きにだけ依存し、`api`・`cuble` は `main` を import しない。fastapi・starlette は `api` (と検査の外の `main`) だけが直接 import できる。
+- `src/` の下は `api` (FastAPI 層)・`metrics` (Prometheus のメトリクスの定義と、Prometheus から読む洗濯の記録)・`cuble` (Panasonic のクラウドとの通信を扱うクライアント)・`main.py` をトップレベルの名前で import する (`src.` は付けない)。層の依存は `pyproject.toml` の `[tool.importlinter]` が検査する。`api` → `metrics` → `cuble` の向きにだけ依存し、`api`・`metrics`・`cuble` は `main` を import しない。fastapi・starlette は `api` (と検査の外の `main`) だけが直接 import できる。
 - `.gitignore` はホワイトリスト方式。新しいファイルを追跡するときは対応する `!` の行を追記する。
 - ツールは `mise.toml` に exact version で pin し、変更したら `mise lock` で `mise.lock` を追従させる。`Dockerfile` は node・pnpm・uv を `mise.lock` から入れるので、版は `mise.toml` だけで決まる。Python の依存は `pyproject.toml` と `uv.lock` で固定し、`uv run --locked` で実行する。Python 本体の minor は `.python-version` で固定し、Renovate の対象外。
 - Web UI の依存は `web/package.json` と `web/pnpm-lock.yaml` で固定し、`web/pnpm-workspace.yaml` の `minimumReleaseAge` で公開から 7 日未満の版を入れない。
@@ -40,5 +40,6 @@ Python を扱う mise task (`dev`・`lint`・`format`・`clean`) は mise が `a
 ## 設計上の制約
 
 - 認証は無く、LAN 内からの利用を前提にする。状態を変える endpoint は POST で JSON の本文を受け取る形にする。別のサイトのページが JSON の Content-Type で送る要求はブラウザが preflight で止め (このサーバーは CORS を許可しない)、preflight の要らない Content-Type の本文は FastAPI が JSON として解析せず 422 にするので、本文の無い POST や GET の endpoint は別のサイトから操作できてしまう。
-- `cuble/` は FastAPI 非依存のまま保つ。`cuble` の例外から HTTP status への変換は `main.py` の exception handler で行う。
+- `cuble/`・`metrics/` は FastAPI 非依存のまま保つ。両者の例外から HTTP status への変換は `main.py` の exception handler で行う。
+- 洗濯の記録 (`/api/appliances/{appliance_id}/runs`) は、このサーバーが `/api/metrics` で出したメトリクスを、それを scrape している Prometheus (`PROMETHEUS_URL`) から名前で読み戻し、運転ごとにまとめる。メトリクスの名前と意味は `metrics/exposition.py` が決め、Prometheus 側の job・ラベルの設定には依存しない。`PROMETHEUS_URL` は任意で、未設定なら `runs` は 404 で、web UI は記録を出さない。記録をこのサーバーに保存しない。
 - 実機の状態を変える操作は指示があるときだけ送る。
