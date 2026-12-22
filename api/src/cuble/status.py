@@ -6,12 +6,16 @@ property の番号 (EPC) と値は ECHONET Lite の洗濯乾燥機クラスに P
 (時間・文字列・異常の番号) の読み方は、公式アプリ「スマホで洗濯」の実装に合わせている。
 """
 
+from typing import NamedTuple
+
 from cuble import epc
 from cuble.models import (
     ApplianceModel,
     ApplianceStatus,
     CloudModel,
     CloudProperty,
+    CloudSupplies,
+    CloudSupply,
     CourseKind,
     OperationState,
     PropertyOption,
@@ -66,6 +70,31 @@ _COURSE_KINDS = (
 _ERROR_KINDS = {1: "U", 2: "H", 3: "F"}
 # 時間の property で、機器が値を示していないことを表す値。
 _NO_TIME = "FFFF"
+# 自動投入の量の property で、未設定を表す値 (機種の仕様の「未設定」)。
+_NO_AMOUNT = "00"
+
+
+class _SupplyIds(NamedTuple):
+    """洗剤・柔軟剤ごとの、銘柄・量・タンクの残量・投入モードの property の番号。"""
+
+    brand: str
+    amount: str
+    tank: str
+    mode: str
+
+
+_DETERGENT_IDS = _SupplyIds(
+    brand=epc.DETERGENT_BRAND,
+    amount=epc.DETERGENT_AMOUNT,
+    tank=_DETERGENT_TANK,
+    mode=epc.DETERGENT_MODE,
+)
+_SOFTENER_IDS = _SupplyIds(
+    brand=epc.SOFTENER_BRAND,
+    amount=epc.SOFTENER_AMOUNT,
+    tank=_SOFTENER_TANK,
+    mode=epc.SOFTENER_MODE,
+)
 
 
 def describe_model(model: CloudModel) -> ApplianceModel:
@@ -108,8 +137,20 @@ def _options(spec: CloudProperty | None) -> list[PropertyOption]:
 
 
 def decode_status(
-    *, properties: list[CloudProperty], model: ApplianceModel
+    *, properties: list[CloudProperty], model: ApplianceModel, brands: CloudSupplies
 ) -> ApplianceStatus:
+    """
+    機器が返した property の値を、状態の要約にする。
+
+    Args:
+        properties: 機器が返した property の値。
+        model: 機器の機種の仕様。
+        brands: 自動投入の銘柄の一覧。機器に設定した銘柄を商品名にする。
+
+    Raises:
+        ValueError: 値が解読できないとき。
+
+    """
     specs = {spec.id: spec for spec in model.properties}
     returned = {prop.id: prop.params[0].value for prop in properties if prop.params}
     # 空の値は時間やコースとして解読できないので、要約では値が無いものとして読み、properties にだけ残す。
@@ -145,6 +186,7 @@ def decode_status(
         washing_remaining_minutes=minutes_while_operating(_WASHING_REMAINING),
         drying_remaining_minutes=minutes_while_operating(_DRYING_REMAINING),
         step_remaining_minutes=minutes_while_operating(_STEP_REMAINING),
+        rinse_times=_rinse_times(values.get(epc.ADJUSTMENT)),
         door_open=_flag(values.get(_DOOR), on="41", off="42"),
         remote_control_allowed=_flag(values.get(_REMOTE_CONTROL), on="01", off="02"),
         child_lock=_flag(values.get(_CHILD_LOCK), on="01", off="02"),
@@ -155,15 +197,17 @@ def decode_status(
         reservation_finish_in_minutes=_minutes(values.get(epc.RESERVATION_FINISH))
         if reserved
         else None,
-        detergent=SupplyStatus(
-            mode=label(epc.DETERGENT_MODE),
-            brand=_text(values.get(epc.DETERGENT_BRAND)),
-            tank_low=_flag(values.get(_DETERGENT_TANK), on="01", off="00"),
+        detergent=_supply_status(
+            values,
+            catalog=brands.detergent,
+            ids=_DETERGENT_IDS,
+            mode=label(_DETERGENT_IDS.mode),
         ),
-        softener=SupplyStatus(
-            mode=label(epc.SOFTENER_MODE),
-            brand=_text(values.get(epc.SOFTENER_BRAND)),
-            tank_low=_flag(values.get(_SOFTENER_TANK), on="01", off="00"),
+        softener=_supply_status(
+            values,
+            catalog=brands.softener,
+            ids=_SOFTENER_IDS,
+            mode=label(_SOFTENER_IDS.mode),
         ),
         properties=[
             PropertyValue(
@@ -225,6 +269,46 @@ def _error_code(values: dict[str, str]) -> str | None:
     if kind not in _ERROR_KINDS:
         return None
     return f"{_ERROR_KINDS[kind]}{number:02d}"
+
+
+def _supply_status(
+    values: dict[str, str],
+    *,
+    catalog: list[CloudSupply],
+    ids: _SupplyIds,
+    mode: str | None,
+) -> SupplyStatus:
+    # 機器の銘柄の値は、本体の表示のままのカタカナの読み (アタックゼロ・ジドウトウニュウ 等) なので、公式アプリと同じく
+    # 一覧の銘柄の値と完全一致で照合して商品名にする。公式アプリは一覧に無い銘柄を「その他」と出すが、それでは本体で
+    # 選んだ銘柄が分からなくなるので、本体の表示を 1 行にして出す。
+    value = values.get(ids.brand)
+    listed = None
+    for brand in catalog:
+        if brand.for_laundry_name == value:
+            listed = brand
+            break
+    text = _text(value)
+    amount = values.get(ids.amount)
+    brand_name = None
+    if listed is not None:
+        brand_name = listed.display_name()
+    elif text is not None:
+        brand_name = " ".join(text.split())
+    return SupplyStatus(
+        mode=mode,
+        brand=brand_name,
+        brand_id=None if listed is None else listed.id,
+        amount_ml=None if amount is None or amount == _NO_AMOUNT else int(amount, 16),
+        tank_low=_flag(values.get(ids.tank), on="01", off="00"),
+    )
+
+
+def _rinse_times(adjustment: str | None) -> int | None:
+    """調整機能設定 (0150、3 byte) から、自動投入を使うときのすすぎの回数を読む。"""
+    if adjustment is None:
+        return None
+    _, _, flags = bytes.fromhex(adjustment)
+    return 1 if flags & epc.ONE_RINSE else 2
 
 
 def _text(value: str | None) -> str | None:

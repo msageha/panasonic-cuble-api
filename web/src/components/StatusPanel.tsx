@@ -1,6 +1,9 @@
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useId, useState } from "react";
 
-import type { ApplianceStatus, OperationState } from "@/api/generated";
+import type { ApplianceStatus, OperationState, SupplyStatus } from "@/api/generated";
+import { Dialog } from "@/components/Dialog";
+import { SupplySettingsForm } from "@/components/SupplySettingsForm";
+import { SECONDARY_BUTTON_CLASS } from "@/components/styles";
 import {
   COURSE_KIND_LABELS,
   clockAfter,
@@ -176,6 +179,24 @@ function progressRows(status: ApplianceStatus): Row[] {
   return rows.flatMap(([label, value]) => (value === null ? [] : [{ label, value }]));
 }
 
+/** 銘柄の表示。公式アプリの銘柄の一覧に無い銘柄は、本体の表示 (カタカナの読み) なので、そう分かるようにする。 */
+function brandText(supply: SupplyStatus): ReactNode {
+  if (supply.brand === null) {
+    return MISSING;
+  }
+  if (supply.brand_id !== null) {
+    return supply.brand;
+  }
+  return (
+    <>
+      {supply.brand}
+      <span className="block text-slate-600 text-sm dark:text-slate-300">
+        本体で選んだ銘柄 (本体の表示のまま)
+      </span>
+    </>
+  );
+}
+
 /** 運転の状態・コース・残り時間・工程と、扉などの状態。 */
 export function StatusPanel({ status, updatedAt }: { status: ApplianceStatus; updatedAt: Date }) {
   const course = courseText(status);
@@ -254,9 +275,21 @@ export function Alerts({ status }: { status: ApplianceStatus }) {
   );
 }
 
-/** 洗剤・柔軟剤の自動投入の設定・銘柄・タンクの残量。 */
-export function SupplyPanel({ status }: { status: ApplianceStatus }) {
+/** 洗剤・柔軟剤の自動投入の設定・銘柄・量・タンクの残量と、すすぎの回数。設定はここから変えられる。 */
+export function SupplyPanel({
+  applianceId,
+  status,
+  onChanged,
+}: {
+  applianceId: string;
+  status: ApplianceStatus;
+  /** 設定が洗濯機に届いた後に、状態を読み直す。 */
+  onChanged: () => Promise<boolean>;
+}) {
   const headingId = useId();
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
   const supplies = [
     ["洗剤", status.detergent],
     ["柔軟剤", status.softener],
@@ -266,9 +299,21 @@ export function SupplyPanel({ status }: { status: ApplianceStatus }) {
       aria-labelledby={headingId}
       className="rounded-2xl bg-white p-4 shadow-sm sm:p-5 dark:bg-slate-900"
     >
-      <h2 className="font-bold text-lg" id={headingId}>
-        自動投入
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-bold text-lg" id={headingId}>
+          自動投入
+        </h2>
+        <button
+          className={SECONDARY_BUTTON_CLASS}
+          onClick={() => {
+            setMessage("");
+            setEditing(true);
+          }}
+          type="button"
+        >
+          設定を変える
+        </button>
+      </div>
       <div className="mt-3 flex flex-col gap-3">
         {supplies.map(([label, supply]) => (
           <div className="rounded-xl bg-slate-100 p-3 dark:bg-slate-800" key={label}>
@@ -278,10 +323,10 @@ export function SupplyPanel({ status }: { status: ApplianceStatus }) {
                 narrow={true}
                 rows={[
                   { label: "設定", value: supply.mode ?? MISSING },
+                  { label: "商品名", value: brandText(supply) },
                   {
-                    label: "商品名",
-                    // 機器に設定した銘柄は、本体の表示のままの改行を含む。
-                    value: <span className="whitespace-pre-line">{supply.brand ?? MISSING}</span>,
+                    label: "1 回の量",
+                    value: supply.amount_ml === null ? MISSING : `${supply.amount_ml} ml`,
                   },
                   {
                     label: "タンク",
@@ -302,7 +347,41 @@ export function SupplyPanel({ status }: { status: ApplianceStatus }) {
             </div>
           </div>
         ))}
+        <Rows
+          narrow={true}
+          rows={[
+            {
+              label: "すすぎ",
+              value: status.rinse_times === null ? MISSING : `${status.rinse_times} 回`,
+            },
+          ]}
+        />
+        <p className="text-emerald-800 dark:text-emerald-300" role="status">
+          {message}
+        </p>
       </div>
+      <Dialog
+        busy={busy}
+        onClose={() => setEditing(false)}
+        open={editing}
+        title="自動投入の設定を変える"
+      >
+        <SupplySettingsForm
+          applianceId={applianceId}
+          busyChanged={setBusy}
+          onCancel={() => {
+            if (!busy) {
+              setEditing(false);
+            }
+          }}
+          onDone={(text) => {
+            setEditing(false);
+            setMessage(`${text} 状態に反映されるまで、少しかかることがあります。`);
+            onChanged();
+          }}
+          status={status}
+        />
+      </Dialog>
     </section>
   );
 }

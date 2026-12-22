@@ -91,6 +91,8 @@ class CubleClient:
         # 機器の機種の仕様とコースの情報は変わらないので、取ったものを機器ごとに保持する。
         self._models: dict[str, ApplianceModel] = {}
         self._courses: dict[str, list[CloudCourseInfo]] = {}
+        # 状態の銘柄を商品名にする一覧。めったに変わらないので、最後に読んだものを使い、一覧を読むたびに入れ替える。
+        self._supplies: CloudSupplies | None = None
 
     async def appliances(self) -> list[Appliance]:
         """
@@ -171,7 +173,9 @@ class CubleClient:
             ]
         else:
             properties = await self._cloud_properties(appliance_id)
-        return _decode_status(properties, model=model)
+        return _decode_status(
+            properties, model=model, brands=await self._supply_catalog()
+        )
 
     async def notices(self, appliance_id: str, *, offset: int, limit: int) -> Notices:
         """
@@ -268,7 +272,11 @@ class CubleClient:
 
         """
         model = await self.model(appliance_id)
-        status = _decode_status(await self._cloud_properties(appliance_id), model=model)
+        status = _decode_status(
+            await self._cloud_properties(appliance_id),
+            model=model,
+            brands=await self._supply_catalog(),
+        )
         match operation:
             case StartOperation():
                 course = await self._course_info(
@@ -488,12 +496,13 @@ class CubleClient:
 
         """
         model = await self.model(appliance_id)
+        brands = await self._cloud_supplies()
         commands = encode_supply_settings(
             settings,
-            brands=await self._cloud_supplies(),
+            brands=brands,
             model=model,
             status=_decode_status(
-                await self._cloud_properties(appliance_id), model=model
+                await self._cloud_properties(appliance_id), model=model, brands=brands
             ),
         )
         await self._control(
@@ -691,7 +700,13 @@ class CubleClient:
         await self._call(request, response_type=None)
 
     async def _cloud_supplies(self) -> CloudSupplies:
-        return await self._get("service/supplies", response_type=CloudSupplies)
+        self._supplies = await self._get(
+            "service/supplies", response_type=CloudSupplies
+        )
+        return self._supplies
+
+    async def _supply_catalog(self) -> CloudSupplies:
+        return self._supplies or await self._cloud_supplies()
 
     async def _cloud_appliances(self) -> CloudAppliances:
         return await self._get("user/devices", response_type=CloudAppliances)
@@ -793,10 +808,10 @@ def _appliance(appliance: CloudAppliance) -> Appliance:
 
 
 def _decode_status(
-    properties: list[CloudProperty], *, model: ApplianceModel
+    properties: list[CloudProperty], *, model: ApplianceModel, brands: CloudSupplies
 ) -> ApplianceStatus:
     try:
-        return decode_status(properties=properties, model=model)
+        return decode_status(properties=properties, model=model, brands=brands)
     except ValueError as e:
         msg = f"cannot decode the status of the appliance: {e}"
         raise CubleApiError(msg) from e

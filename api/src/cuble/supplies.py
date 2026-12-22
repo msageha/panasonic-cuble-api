@@ -16,9 +16,6 @@ from cuble.models import (
     SupplySettings,
 )
 
-_DETERGENT_AMOUNT = "0134"
-_SOFTENER_AMOUNT = "0135"
-_ADJUSTMENT = "0150"
 # 銘柄の一覧で特別な意味を持つ銘柄の値。「未設定」は自動投入を使わず、「その他」は量を利用者が決める。
 _NO_BRAND = "00" * 32
 _OTHER_BRAND = "30F830F930FA" + "00" * 26
@@ -27,15 +24,13 @@ _MANUAL_INPUT = "00"
 _APPLIANCE_SETTING_INPUT = "FF"
 # 公式アプリは、この年より前に発売した機種には投入モードを書かない。
 _INPUT_MODE_SINCE = 2019
-# 0150 (調整機能設定) の 3 byte 目の bit。立っていればすすぎは 1 回、立っていなければ 2 回。
-_ONE_RINSE = 0x40
 
 
 def describe_supply_brands(supplies: CloudSupplies) -> SupplyBrands:
     def brand(supply: CloudSupply) -> SupplyBrand:
         return SupplyBrand(
             id=supply.id,
-            name=supply.name,
+            name=supply.display_name(),
             amount_ml=supply.input_amount,
             amount_adjustable=supply.for_laundry_name == _OTHER_BRAND,
             recommended_rinse_times=supply.recommended_rinse_times,
@@ -75,14 +70,14 @@ def encode_supply_settings(
             settings.detergent,
             brands.detergent,
             epc.DETERGENT_BRAND,
-            _DETERGENT_AMOUNT,
+            epc.DETERGENT_AMOUNT,
             epc.DETERGENT_MODE,
         ),
         (
             settings.softener,
             brands.softener,
             epc.SOFTENER_BRAND,
-            _SOFTENER_AMOUNT,
+            epc.SOFTENER_AMOUNT,
             epc.SOFTENER_MODE,
         ),
     ):
@@ -103,11 +98,11 @@ def encode_supply_settings(
     # すすぎの回数を書けない機種は 0150 を返さないこともあるので、今の値を読む前に書けるかを確かめる。
     ids = set(commands)
     if settings.rinse_times is not None:
-        ids.add(_ADJUSTMENT)
+        ids.add(epc.ADJUSTMENT)
     model.check_writable(ids)
     if settings.rinse_times is not None:
-        commands[_ADJUSTMENT] = _with_rinse_times(
-            status.property_value(_ADJUSTMENT), rinse_times=settings.rinse_times
+        commands[epc.ADJUSTMENT] = _with_rinse_times(
+            status.property_value(epc.ADJUSTMENT), rinse_times=settings.rinse_times
         )
     return commands
 
@@ -132,5 +127,5 @@ def _with_rinse_times(adjustment: str | None, *, rinse_times: int) -> str:
     # 公式アプリと同じく、3 byte 目の上位 2 bit を落としてから、すすぎ 1 回の bit を立てる。
     flags &= 0x3F
     if rinse_times == 1:
-        flags |= _ONE_RINSE
+        flags |= epc.ONE_RINSE
     return f"{first:02X}{second:02X}{flags:02X}"
