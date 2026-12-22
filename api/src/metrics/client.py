@@ -50,19 +50,19 @@ class PrometheusClient:
         self._http = http
         self._url = url.rstrip("/")
 
-    async def runs(self, appliance_id: str, *, span: RunRange) -> Runs:
+    async def runs(self, appliance_id: str, *, period: RunRange) -> Runs:
         """
-        今から span だけ遡った期間に運転していた、機器の運転を読む。
+        今から period だけ遡った期間に運転していた、機器の運転を読む。
 
         Raises:
             PrometheusConnectionError: Prometheus へ到達できないか、期限までに応答しない。
-            PrometheusError: Prometheus がエラーを返した、または応答が記録の問い合わせの結果の形をしていない。
+            PrometheusError: Prometheus がエラーか不完全な結果を返した、または応答が記録の問い合わせの結果の形をしていない。
         """
         end = datetime.now(UTC)
-        start = end - span.duration
+        start = end - period.duration
         # 運転の境目を scrape の時刻の精度で知るため、間引かない sample (range vector) を読む。
         # appliance_id は利用者が URL に書く値なので、PromQL に埋め込まずに、応答のラベルで選ぶ。
-        seconds = int((span.duration + _LOOKBACK).total_seconds())
+        seconds = int((period.duration + _LOOKBACK).total_seconds())
         response = await self._query(f"{OPERATING}[{seconds}s]", at=end)
         samples = _samples(response, appliance_id=appliance_id)
         runs = [
@@ -78,7 +78,7 @@ class PrometheusClient:
 
         Raises:
             PrometheusConnectionError: Prometheus へ到達できないか、期限までに応答しない。
-            PrometheusError: Prometheus がエラーを返した、または応答が range vector の結果の形をしていない。
+            PrometheusError: Prometheus がエラーか不完全な結果を返した、または応答が range vector の結果の形をしていない。
         """
         # 例外の文は認証の無い API が detail にそのまま返すので、PROMETHEUS_URL に入りうる認証情報を含みうるもの
         # (要求の URL を含みうる httpx の例外の文と、Prometheus の前の reverse proxy が要求の path を書きうる応答の本文) は入れない。
@@ -110,23 +110,25 @@ class PrometheusClient:
             msg = f"HTTP {resp.status_code} from Prometheus"
             raise PrometheusError(msg)
         try:
-            return QueryResponse.model_validate_json(resp.content)
+            result = QueryResponse.model_validate_json(resp.content)
         except ValidationError as err:
             msg = "Unexpected query response from Prometheus"
             raise PrometheusError(msg) from err
+        # この問い合わせは関数を使わないので、warning は sample の欠けた結果を意味する。欠けた記録から運転を組み立てない。
+        if result.warnings:
+            _logger.warning("Prometheus returned a partial result: %s", result.warnings)
+            msg = "Partial result from Prometheus"
+            raise PrometheusError(msg)
+        return result
 
 
 def _course(labels: dict[str, str]) -> _Course:
     kind = labels.get(COURSE_KIND_LABEL, "")
-    try:
-        course_kind = CourseKind(kind) if kind else None
-    except ValueError as err:
-        msg = f"Unexpected {COURSE_KIND_LABEL} {kind!r} in the query response"
-        raise PrometheusError(msg) from err
     return _Course(
         code=labels.get(COURSE_CODE_LABEL) or None,
         name=labels.get(COURSE_LABEL) or None,
-        kind=course_kind,
+        # 記録は CourseKind に今は無い値も含みうるので、そうした値で記録全体を読めなくせず、種類を不明とする。
+        kind=CourseKind(kind) if kind in CourseKind else None,
     )
 
 
@@ -195,5 +197,5 @@ def _run(span: _Span, *, now: datetime) -> Run:
         ended_at=span.ended_at,
         # 記録が途切れた連なりは、次の sample が _MAX_GAP 以上後にあるので、ここで今も運転中にはならない。
         ongoing=span.ended_at is None and now - span.last_at < _MAX_GAP,
-        duration_minutes=round((until - span.first_at) / timedelta(minutes=1)),
+        duration_minutes=(until - span.first_at) // timedelta(minutes=1),
     )

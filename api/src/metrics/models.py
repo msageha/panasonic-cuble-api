@@ -50,11 +50,11 @@ class Run(BaseModel):
     )
     started_at: AwareDatetime = Field(description="運転中と記録した最初の時刻 (UTC)")
     ended_at: AwareDatetime | None = Field(
-        description="運転を終えた (運転していないと記録した最初の) 時刻 (UTC)。運転中か、記録が途切れて終わりが分からなければ null"
+        description="運転を終えた (運転していないか、別のコースで運転中と記録した最初の) 時刻 (UTC)。運転中か、記録が途切れて終わりが分からなければ null"
     )
     ongoing: bool = Field(description="今も運転中 (最後の記録が運転中で、新しい)")
     duration_minutes: int = Field(
-        description="運転の時間 (分)。終わりが分からなければ、運転中と記録した最後の時刻まで"
+        description="運転の時間 (分、切り捨て)。終わりが分からなければ、運転中と記録した最後の時刻まで"
     )
 
 
@@ -87,6 +87,8 @@ class QueryResponse(BaseModel):
 
     status: Literal["success"]
     data: _MatrixData
+    # 結果が不完全かもしれないことを示す (remote read の失敗・Thanos の部分応答等)。
+    warnings: list[str] = []
 
 
 class QueryErrorResponse(BaseModel):

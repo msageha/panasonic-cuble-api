@@ -177,7 +177,9 @@ async def get_status(
     tags=["appliances"],
     responses={
         404: {"description": "`PROMETHEUS_URL` が未設定で、記録を読めない"},
-        502: {"description": "Prometheus がエラーを返したか、応答を解釈できない"},
+        502: {
+            "description": "Prometheus がエラーか不完全な結果を返したか、応答を解釈できない"
+        },
         504: {"description": "Prometheus に接続できないか、期限までに応答しない"},
     },
 )
@@ -185,7 +187,7 @@ async def list_runs(
     *,
     appliance_id: str,
     prometheus: Prometheus,
-    span: Annotated[
+    period: Annotated[
         RunRange, Query(alias="range", description="今から遡る期間")
     ] = RunRange.DAYS_7,
 ) -> Runs:
@@ -194,7 +196,7 @@ async def list_runs(
 
     Panasonic のクラウドには問い合わせないので、アカウントに無い機器の ID には 404 ではなく、記録の無い空の一覧を返す。
     """
-    return await prometheus.runs(appliance_id, span=span)
+    return await prometheus.runs(appliance_id, period=period)
 
 
 @router.get(f"{_APPLIANCE}/model", tags=["appliances"], responses=_APPLIANCE_ERRORS)
