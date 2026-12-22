@@ -114,26 +114,27 @@ ban-relative-imports = "all"
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "__future__.annotations".msg = "annotations are evaluated lazily on Python 3.14 (PEP 649); do not import annotations from __future__"
 # api/ 直下から実行すると src.<module> でも import できてしまい、import-linter の層の検査をすり抜ける。
-"src".msg = "import from the top-level packages under src (api, cuble, main), not through src"
+"src".msg = "import from the top-level packages under src (api, metrics, cuble, main), not through src"
 
 [tool.importlinter]
 # src 直下の main.py は package ではないので root にできない。main への依存は、root の外のモジュールとして forbidden 契約で検査する。
-root_packages = ["api", "cuble"]
+root_packages = ["api", "metrics", "cuble"]
 # 外部パッケージ (fastapi・starlette) の直接の import も、protected 契約で検査する。
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "api は cuble に依存し、cuble は api に依存しない"
+name = "api は metrics・cuble に、metrics は cuble に依存し、逆には依存しない"
 type = "layers"
 layers = [
   "api",
+  "metrics",
   "cuble",
 ]
 
 [[tool.importlinter.contracts]]
-name = "api と cuble は FastAPI 層の組み立て (main) に依存しない"
+name = "api・metrics・cuble は FastAPI 層の組み立て (main) に依存しない"
 type = "forbidden"
-source_modules = ["api", "cuble"]
+source_modules = ["api", "metrics", "cuble"]
 forbidden_modules = ["main"]
 
 [[tool.importlinter.contracts]]

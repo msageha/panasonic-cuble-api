@@ -23,6 +23,12 @@ api/
       models.py    クラウドとやりとりするデータと、このサーバーが返す形
       settings.py  環境変数 (CUBLE_USER_ID・CUBLE_PASSWORD)
       errors.py    例外 (main.py が HTTP status に変換する)
+    metrics/     Prometheus のメトリクスの定義と、Prometheus から読む洗濯の記録 (FastAPI に依存しない)
+      exposition.py  メトリクスの名前と意味、状態から text format への変換 (/api/metrics)
+      client.py      PrometheusClient (記録の sample を読み、運転ごとにまとめる。/api/appliances/{id}/runs)
+      models.py      記録の応答モデル (Runs) と、Prometheus の query の応答の形
+      settings.py    環境変数 (PROMETHEUS_URL)
+      errors.py      例外 (main.py が HTTP status に変換する)
     api/         FastAPI 層
       routes.py    endpoint
       web.py       web UI のビルド結果 (static/) の配信
@@ -42,10 +48,12 @@ flowchart TB
         routes
         web
     end
+    api --> metrics[metrics]
     api --> cuble[cuble]
+    metrics --> cuble
 ```
 
-`api` から `cuble` への向き、`api`・`cuble` が `main` を import しないこと、fastapi・starlette を直接 import できるのが `api` だけであることは、`mise run lint` が `api/pyproject.toml` の `[tool.importlinter]` に従って検査します。`main.py` 自身の import は検査されません。
+`api` → `metrics` → `cuble` の向き、`api`・`metrics`・`cuble` が `main` を import しないこと、fastapi・starlette を直接 import できるのが `api` だけであることは、`mise run lint` が `api/pyproject.toml` の `[tool.importlinter]` に従って検査します。`main.py` 自身の import は検査されません。
 
 ### web UI
 

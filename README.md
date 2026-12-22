@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/msageha/panasonic-cuble-api/actions/workflows/ci.yaml/badge.svg?event=pull_request)](https://github.com/msageha/panasonic-cuble-api/actions/workflows/ci.yaml)
 
-Panasonic のドラム式洗濯機 **cuble** の状態 (運転の状態・工程・コース・残り時間・扉・洗剤の残量など) を HTTP で読む REST サーバーと、ブラウザで使う web UI です。運転の開始・予約、わが家流コースの登録、洗剤・柔軟剤の自動投入の設定 (銘柄・量・すすぎの回数) も、web UI と API からできます。
+Panasonic のドラム式洗濯機 **cuble** の状態 (運転の状態・工程・コース・残り時間・扉・洗剤の残量など) を HTTP で読む REST サーバーと、ブラウザで使う web UI です。運転の開始・予約、わが家流コースの登録、洗剤・柔軟剤の自動投入の設定 (銘柄・量・すすぎの回数) も、web UI と API からできます。Prometheus に記録させると、いつ・どのコースを・どれだけ運転したかの記録も見られます。
 
 洗濯機は LAN に API を開いておらず、Panasonic のクラウドとだけ通信します。このサーバーは、公式アプリ「スマホで洗濯」が使うクラウドの API から、アプリと同じ Panasonic のアカウント (CLUB Panasonic) で状態を読み、設定を変えます。洗濯機を「スマホで洗濯」アプリに登録してあることが前提です。
 
@@ -13,6 +13,8 @@ flowchart LR
     server -- HTTPS --> cloud["Panasonic のクラウド"]
     unit["cuble"] -- 状態 --> cloud
     cloud -- 運転の操作・設定 --> unit
+    prometheus["Prometheus (任意)"] -- "GET /api/metrics" --> server
+    server -- "GET /api/v1/query (洗濯の記録)" --> prometheus
 ```
 
 ## 起動
@@ -54,6 +56,8 @@ mise install   # ツールと Python・web UI の依存を入れ、git hooks を
 | `GET /api/appliances`                                                                            | アカウントに登録した洗濯機の一覧 (ID・名前・品番・購入情報・機能)                           |
 | `GET /api/appliances/{appliance_id}/status`                                                      | 今の状態の要約と、機器が返したすべての property の値と意味 (`live=true` で機器から直接読む) |
 | `GET /api/appliances/{appliance_id}/model`                                                       | 機種の仕様 (扱う property と、その値の意味)                                                 |
+| `GET /api/appliances/{appliance_id}/runs`                                                        | 洗濯の記録 (`range` の期間の運転の開始・終了・時間・コース。「[洗濯の記録](#洗濯の記録)」)  |
+| `GET /api/metrics`                                                                               | 洗濯機ごとの運転中かとそのコース (Prometheus の text format)                                |
 | `GET /api/appliances/{appliance_id}/notices`                                                     | アプリの「お知らせ」(`offset`・`limit` で範囲を指定する)                                    |
 | `POST /api/appliances/{appliance_id}/notices/read`                                               | お知らせを既読にする                                                                        |
 | `GET /api/appliances/{appliance_id}/courses`                                                     | コースの一覧 (アプリから始められるか・予約で空ける時間・わが家流の設定を指定できるか)       |
@@ -139,6 +143,44 @@ curl -s -X POST -H 'Content-Type: application/json' \
 機器が設定を受け付けると 204 を返します。銘柄を変えると、公式アプリと同じく投入モードも変わります (「未設定」なら手動投入、ほかの銘柄なら設定した量での自動投入)。本体で選べる銘柄の一部は一覧に無いので、本体で設定した銘柄は、この API で同じ銘柄に設定し直せないことがあります。一覧に無い銘柄・量を指定できない銘柄への量の指定・機種が書けない設定には、機器へ送らずに 422 を返します。504 のときは機器に設定が届いたかが分からないので、`status` で確かめます。
 
 クラウドの API がエラーを返したときや、つながらないときは 502、期限までに応答しないときは 504 を返します。クラウドに問い合わせる endpoint は、問い合わせが何回続いても 25 秒で打ち切って 504 を返します。打ち切った後も、その要求が始めた token の更新とログインは最後まで行い、その結果 (ログインの拒否や、次に試すまでの間隔を含む) を後の要求に使います。
+
+### 洗濯の記録
+
+このサーバーは記録を保存しません。`/api/metrics` が洗濯機ごとの今の運転の様子を Prometheus の text format で返すので、Prometheus にそれを scrape させ、その Prometheus の URL を環境変数 `PROMETHEUS_URL` (例: `http://prometheus:9090`) に設定すると、`/api/appliances/{appliance_id}/runs` と web UI の「洗濯の記録」がその記録から運転を読みます。`PROMETHEUS_URL` が無ければ `runs` は 404 を返し、web UI は記録の欄を出しません (ほかの機能はそのまま使えます)。`mise run dev`・`mise run run-image` は、起動した環境の `PROMETHEUS_URL` をそのまま渡します。
+
+```yaml
+# Prometheus の scrape の設定の例
+scrape_configs:
+  - job_name: cuble
+    scrape_interval: 1m
+    metrics_path: /api/metrics
+    static_configs:
+      - targets: ["192.168.1.10:8000"] # このサーバー
+```
+
+| メトリクス        | 内容                                                                                                                                                                                                                                                                                                                              |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cuble_operating` | 運転中 (一時停止中を含む) なら 1 で、ラベル `course_code`・`course`・`course_kind` にコースを持つ。運転していなければ 0。どちらもラベル `appliance_id` で洗濯機を示す。通信できない・工程が不明・異常が起きている (`status` の `state` が `unavailable`・`unknown`・`error`) ときは、運転が続いているかを判定できないので出さない |
+
+scrape のたびに、アカウントの洗濯機の一覧と各洗濯機の状態をクラウドから読みます。クラウドから読めないときは `/api/metrics` が 5xx を返すので、その scrape は失敗します (Prometheus の `up` が 0 になる)。
+
+`runs?range=7d` (`range` は `24h`・`7d`・`30d`) は、その期間に運転していた運転を始まりの新しい順に返します。運転は、運転中と記録した sample の連なりで、時刻は scrape した時刻なので、実際の開始・終了より最大で scrape の間隔だけ遅れます。scrape の間隔は 10 分より短くしてください。sample が 10 分以上空くと、その間は記録が途切れたものとして運転を区切ります。異常で止まった間も sample を出さないので、運転の途中の異常から 10 分以内に復帰すれば 1 回の運転のままで、それより長く止まると、終わりの分からない運転と復帰した後の運転に分かれます。
+
+```json
+{
+  "course_code": "21",
+  "course": "おまかせ",
+  "course_kind": "washing_and_drying",
+  "started_at": "2026-12-22T09:01:00Z",
+  "ended_at": "2026-12-22T11:47:00Z",
+  "ongoing": false,
+  "duration_minutes": 166
+}
+```
+
+`ended_at` は運転していないと記録した最初の時刻です。今も運転中 (`ongoing` が `true`) のときと、運転中のまま記録が途切れて終わりが分からないときは `null` で、`duration_minutes` は運転中と記録した最後の時刻までの長さです。運転はラベル `appliance_id` だけで探し、job などほかのラベルを区別しないので、scrape の設定を変えても記録がつながります。遡れる期間は Prometheus の保持期間までで、期間の始まりの 12 時間より前に始まった運転は、その時刻からの運転として扱います。
+
+`runs` の 502 / 504 は、Panasonic のクラウドではなく Prometheus の失敗です (502 はエラーの応答か解釈できない応答、504 は接続できないか期限までに応答しない)。`PROMETHEUS_URL` と Prometheus の状態を確かめてください。応答の `detail` には、`PROMETHEUS_URL` に置いた認証情報を出さないよう Prometheus のエラーの文を入れず、サーバーの標準エラー出力に記録します。
 
 ## 注意
 
@@ -270,6 +312,6 @@ API の OpenAPI から、web UI が API を呼ぶ関数と型 (web/src/api/gener
 
 - **Usage:** `run-image`
 
-Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する
+Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する。環境変数 PROMETHEUS_URL を設定していれば渡す
 <!-- /mise-tasks -->
 <!-- dprint-ignore-end -->

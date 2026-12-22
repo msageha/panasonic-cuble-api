@@ -22,6 +22,9 @@ from cuble.errors import (
     CubleTimeoutError,
 )
 from cuble.settings import get_settings
+from metrics.client import PrometheusClient
+from metrics.errors import PrometheusConnectionError, PrometheusError
+from metrics.settings import get_settings as get_metrics_settings
 
 
 @asynccontextmanager
@@ -38,6 +41,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     handler.setFormatter(formatter)
     logging.basicConfig(handlers=[handler])
     settings = get_settings()
+    prometheus_url = get_metrics_settings().prometheus_url
     async with httpx.AsyncClient() as http:
         # 起動時にはログインせず、token が最初に要る要求でログインする。起動のたびにログインすると、
         # 失敗する ID・パスワードのまま起動し直させる運用 (restart policy・--reload) で失敗が重なり、
@@ -46,6 +50,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             http=http, user_id=settings.user_id, password=settings.password
         )
         app.state.cuble = CubleClient(http=http, auth=auth)
+        app.state.prometheus = (
+            None
+            if prometheus_url is None
+            else PrometheusClient(http=http, url=str(prometheus_url))
+        )
         yield
 
 
@@ -132,6 +141,20 @@ async def cloud_timed_out(_request: Request, exc: CubleTimeoutError) -> JSONResp
         {"detail": f"the Panasonic cloud did not respond in time: {exc}"},
         status_code=status.HTTP_504_GATEWAY_TIMEOUT,
     )
+
+
+@app.exception_handler(PrometheusConnectionError)
+async def prometheus_unreachable(
+    _request: Request, exc: PrometheusConnectionError
+) -> JSONResponse:
+    return JSONResponse(
+        {"detail": str(exc)}, status_code=status.HTTP_504_GATEWAY_TIMEOUT
+    )
+
+
+@app.exception_handler(PrometheusError)
+async def prometheus_failed(_request: Request, exc: PrometheusError) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=status.HTTP_502_BAD_GATEWAY)
 
 
 @app.middleware("http")
