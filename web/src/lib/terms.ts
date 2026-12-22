@@ -1,7 +1,9 @@
 import { ApiError } from "@/api/fetcher";
-import type { CourseKind, OperationState } from "@/api/generated";
+import type { Course, CourseKind, InputLevel, OperationState } from "@/api/generated";
 
 const HTTP_NOT_FOUND = 404;
+const HTTP_CONFLICT = 409;
+const HTTP_UNPROCESSABLE_CONTENT = 422;
 const HTTP_INTERNAL_SERVER_ERROR = 500;
 const HTTP_BAD_GATEWAY = 502;
 const HTTP_SERVICE_UNAVAILABLE = 503;
@@ -29,6 +31,21 @@ export const COURSE_KIND_LABELS: Record<CourseKind, string> = {
   washing_and_drying: "洗濯乾燥",
   washing: "洗濯",
   drying: "乾燥",
+};
+
+/** コースの名前に種類を添える。名前が同じコース (洗濯乾燥・洗濯・乾燥の「おまかせ」等) を見分けるため。 */
+export function courseLabel(course: Course): string {
+  const kind = course.kind === null ? null : COURSE_KIND_LABELS[course.kind];
+  return [course.name ?? `コース ${course.code}`, kind === null ? null : `(${kind})`]
+    .filter((part) => part !== null)
+    .join(" ");
+}
+
+export const INPUT_LEVEL_LABELS: Record<InputLevel, string> = {
+  manual: "自動投入しない (手で入れる)",
+  less: "少なめ",
+  normal: "標準",
+  more: "多め",
 };
 
 /**
@@ -62,11 +79,10 @@ export function timeAfter(from: Date, minutes: number): Date {
 }
 
 /**
- * `from` から `minutes` 分後の時刻。今日でなければ「明日」か日付を付ける (夜に始めた運転が終わる時刻や予約の時刻が、
- * 今日のものと読み違えられないように)。今日かどうかは、`from` ではなく表示する時点の日付で決める。
+ * 時刻を「7:00」の形にし、今日でなければ「明日」か日付を付ける (夜に始めた運転が終わる時刻や予約の時刻が、今日のものと
+ * 読み違えられないように)。今日かどうかは、表示する時点の日付で決める。
  */
-export function clockAfter(from: Date, minutes: number): string {
-  const at = timeAfter(from, minutes);
+export function formatDayClock(at: Date): string {
   const time = formatClock(at);
   const days = Math.round(
     (new Date(at).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / MS_PER_DAY,
@@ -78,6 +94,35 @@ export function clockAfter(from: Date, minutes: number): string {
     return `明日 ${time}`;
   }
   return `${at.toLocaleDateString(LOCALE, { month: "numeric", day: "numeric" })} ${time}`;
+}
+
+/** `from` から `minutes` 分後の時刻を、formatDayClock の形にする。 */
+export function clockAfter(from: Date, minutes: number): string {
+  return formatDayClock(timeAfter(from, minutes));
+}
+
+/**
+ * 操作や設定の変更の失敗を、次にすることが分かる文にする。読み取りの失敗と違い、洗濯機に届いたかどうかで次にすることが変わる。
+ */
+export function describeActionError(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return describeError(error);
+  }
+  switch (error.status) {
+    case HTTP_CONFLICT:
+      return "洗濯機の今の状態では、この操作を受け付けません。本体の「遠隔」がオンか、運転の状態を確かめてください。";
+    case HTTP_UNPROCESSABLE_CONTENT:
+      return "選んだ内容を受け付けられませんでした。内容を見直してください。";
+    case HTTP_NOT_FOUND:
+      return "対象が見つかりません。画面を読み込み直してください。";
+    case 0:
+    case HTTP_BAD_GATEWAY:
+      return "受け付けたという応答を得られませんでした (洗濯機と通信できないか、前の操作をまだ処理しているなど)。届いていることもあるので、状態や一覧を読み直して確かめ、変わっていなければ 1 分ほど待ってからもう一度お試しください。";
+    case HTTP_GATEWAY_TIMEOUT:
+      return "応答がありませんでした。届いたかどうか分からないので、状態や一覧を読み直して確かめてください。";
+    default:
+      return describeError(error);
+  }
 }
 
 /**

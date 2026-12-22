@@ -141,6 +141,10 @@ class CloudSupply(BaseModel):
         default=None, description="推奨のすすぎの回数。洗剤にだけ付く"
     )
 
+    def display_name(self) -> str:
+        """商品名を 1 行にする (公式アプリの表示のための改行を含むので)。"""
+        return " ".join(self.name.split())
+
 
 class CloudSupplies(BaseModel):
     detergent: list[CloudSupply] = Field(description="洗剤の銘柄")
@@ -436,7 +440,13 @@ class SupplyStatus(BaseModel):
 
     mode: str | None = Field(description="投入の設定 (自動投入なし・標準等)")
     brand: str | None = Field(
-        description="機器に設定した銘柄 (機器の表示のままのカタカナ)。未設定なら null"
+        description="機器に設定した銘柄の名前。`GET /api/supply-brands` の一覧にあればその商品名 (未設定もその一覧の名前)、無ければ機器の表示 (カタカナの読み) を 1 行にしたもの。機器が示していなければ null"
+    )
+    brand_id: str | None = Field(
+        description="機器に設定した銘柄の、`GET /api/supply-brands` の一覧での ID。一覧に無い銘柄 (本体で選んだ銘柄) では null"
+    )
+    amount_ml: int | None = Field(
+        description="1 回の自動投入の量 (ml)。機器が示していなければ null"
     )
     tank_low: bool | None = Field(
         description="自動投入のタンクの残りが少ない。検知できていなければ null"
@@ -474,6 +484,9 @@ class ApplianceStatus(BaseModel):
     step_remaining_minutes: int | None = Field(
         description="今の工程の残り時間 (分)。運転中・一時停止中でないか、機器が示していなければ null"
     )
+    rinse_times: int | None = Field(
+        description="洗剤・柔軟剤の自動投入を使うときのすすぎの回数。機器が示していなければ null"
+    )
     door_open: bool | None = Field(description="扉が開いている")
     remote_control_allowed: bool | None = Field(
         description="本体で遠隔操作を許可している (本体の「遠隔」が点灯している)"
@@ -506,7 +519,7 @@ class SupplyBrand(BaseModel):
     """自動投入に設定できる洗剤・柔軟剤の銘柄。"""
 
     id: str = Field(description="銘柄の ID。設定の変更で銘柄を選ぶのに使う")
-    name: str = Field(description="銘柄の名前。改行 (CRLF) を含みうる")
+    name: str = Field(description="商品名")
     amount_ml: int = Field(
         description="1 回の投入量 (ml)。amount_adjustable の銘柄では、量を指定しないときの値"
     )
@@ -648,7 +661,7 @@ class MyHomeCourseInput(BaseModel):
 
     name: str = Field(min_length=1, max_length=10, description="名前 (1〜10 文字)")
     settings: list[CommandValue] = Field(
-        description="運転の細かい設定。`my-home-options` の選択肢の values を項目ごとに並べる。省いた項目は既定の値"
+        description="運転の細かい設定。`my-home-options` の選択肢の values を項目ごとに並べる。省いた項目は既定の値で、ほかの項目の値で使えなくなった項目は指定しても含めない"
     )
 
 

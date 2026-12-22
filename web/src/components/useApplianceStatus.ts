@@ -13,8 +13,11 @@ export interface ApplianceStatusState {
   /** status を読めた時刻。残り時間から終わる時刻を出す基準にする。 */
   updatedAt: Date | null;
   loading: boolean;
-  /** 読み直す。読めたら true、失敗したか、より新しい読み取りに打ち切られたら false。 */
-  refresh: () => Promise<boolean>;
+  /**
+   * 読み直す。読めたら true、失敗したか、より新しい読み取りに打ち切られたら false。`live` なら、クラウドが持つ状態ではなく
+   * 洗濯機から直接読む (クラウドが洗濯機と通信できないときは失敗する)。
+   */
+  refresh: (options?: { live: boolean }) => Promise<boolean>;
 }
 
 /**
@@ -30,36 +33,43 @@ export function useApplianceStatus(applianceId: string): ApplianceStatusState {
   // 最後に読み始めた時刻 (performance.now())。利用者が「更新」で読んだときも、次に読むまでの間隔をここから数える。
   const lastReadStartedAt = useRef(Number.NEGATIVE_INFINITY);
 
-  const refresh = useCallback(async () => {
-    inFlight.current?.abort();
-    const controller = new AbortController();
-    inFlight.current = controller;
-    lastReadStartedAt.current = performance.now();
-    setLoading(true);
-    try {
-      const next = await getAppliancesApplianceIdStatus(applianceId, undefined, {
-        signal: controller.signal,
-      });
-      // 応答を受け取った後に打ち切られたときは、より新しい読み取りの結果を上書きしない。
-      if (controller.signal.aborted) {
+  const refresh = useCallback(
+    async ({ live } = { live: false }) => {
+      inFlight.current?.abort();
+      const controller = new AbortController();
+      inFlight.current = controller;
+      lastReadStartedAt.current = performance.now();
+      setLoading(true);
+      try {
+        const next = await getAppliancesApplianceIdStatus(
+          applianceId,
+          live ? { live } : undefined,
+          {
+            signal: controller.signal,
+          },
+        );
+        // 応答を受け取った後に打ち切られたときは、より新しい読み取りの結果を上書きしない。
+        if (controller.signal.aborted) {
+          return false;
+        }
+        setStatus(next);
+        setError(null);
+        setUpdatedAt(new Date());
+        return true;
+      } catch (cause) {
+        if (!controller.signal.aborted) {
+          setError(describeError(cause));
+        }
         return false;
+      } finally {
+        if (inFlight.current === controller) {
+          inFlight.current = null;
+          setLoading(false);
+        }
       }
-      setStatus(next);
-      setError(null);
-      setUpdatedAt(new Date());
-      return true;
-    } catch (cause) {
-      if (!controller.signal.aborted) {
-        setError(describeError(cause));
-      }
-      return false;
-    } finally {
-      if (inFlight.current === controller) {
-        inFlight.current = null;
-        setLoading(false);
-      }
-    }
-  }, [applianceId]);
+    },
+    [applianceId],
+  );
 
   useEffect(() => {
     let timer: number | undefined;

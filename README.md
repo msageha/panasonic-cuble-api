@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/msageha/panasonic-cuble-api/actions/workflows/ci.yaml/badge.svg?event=pull_request)](https://github.com/msageha/panasonic-cuble-api/actions/workflows/ci.yaml)
 
-Panasonic のドラム式洗濯機 **cuble** の状態 (運転の状態・工程・コース・残り時間・扉・洗剤の残量など) を HTTP で読む REST サーバーと、ブラウザで使う web UI です。API からは、運転の開始・予約、わが家流コースの登録、洗剤・柔軟剤の自動投入の設定 (銘柄・量・すすぎの回数) もできます。
+Panasonic のドラム式洗濯機 **cuble** の状態 (運転の状態・工程・コース・残り時間・扉・洗剤の残量など) を HTTP で読む REST サーバーと、ブラウザで使う web UI です。運転の開始・予約、わが家流コースの登録、洗剤・柔軟剤の自動投入の設定 (銘柄・量・すすぎの回数) も、web UI と API からできます。
 
 洗濯機は LAN に API を開いておらず、Panasonic のクラウドとだけ通信します。このサーバーは、公式アプリ「スマホで洗濯」が使うクラウドの API から、アプリと同じ Panasonic のアカウント (CLUB Panasonic) で状態を読み、設定を変えます。洗濯機を「スマホで洗濯」アプリに登録してあることが前提です。
 
@@ -85,6 +85,7 @@ curl -s "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/s
   "washing_remaining_minutes": 58,
   "drying_remaining_minutes": 58,
   "step_remaining_minutes": 58,
+  "rinse_times": 1,
   "door_open": false,
   "remote_control_allowed": false,
   "child_lock": false,
@@ -93,12 +94,16 @@ curl -s "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/s
   "reservation_finish_in_minutes": null,
   "detergent": {
     "mode": "標準",
-    "brand": "アタックゼロ\nジドウトウニュウ",
+    "brand": "アタックゼロ ジドウトウニュウ",
+    "brand_id": null,
+    "amount_ml": 6,
     "tank_low": false
   },
   "softener": {
     "mode": "標準",
-    "brand": "ハミング ショウ\nシュウ ジドウ",
+    "brand": "ハミング消臭実感 自動投入専用",
+    "brand_id": "10351",
+    "amount_ml": 5,
     "tank_low": false
   }
 }

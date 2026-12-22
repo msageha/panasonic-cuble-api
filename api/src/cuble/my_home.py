@@ -68,7 +68,8 @@ def encode_my_home_settings(
     view: CloudCustomView, *, settings: list[CommandValue]
 ) -> dict[str, str]:
     """
-    わが家流の設定を、機器に書く property の番号と値にする。指定しなかった項目には既定の値を使う。
+    わが家流の設定を、機器に書く property の番号と値にする。指定しなかった項目には既定の値を使い、ほかの設定の値で使えなく
+    なった項目は、指定されていても含めない。
 
     Raises:
         CubleSettingError: 項目に無い property や選べない値を指定したか、組み合わせが拒まれるとき。
@@ -88,10 +89,8 @@ def encode_my_home_settings(
     commands: dict[str, str] = {}
     for controller in controllers:
         condition = _condition(controller.conditions, current=current)
+        # ほかの設定の値で使えなくなった項目 (洗いが 0 分のときの風呂水等) は、公式アプリと同じく、指定されていても書かない。
         if condition is None or not condition.available:
-            if controller.item_id in chosen:
-                msg = f"setting {controller.item_id} cannot be used with the other settings"
-                raise CubleSettingError(msg)
             continue
         values = effective.get(controller.item_id, {})
         # 選べる値はほかの項目の値で変わるので、指定を省いた項目の既定の値も、今の組み合わせで選べるかを確かめる。

@@ -1,11 +1,14 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { type Appliance, getAppliances } from "@/api/generated";
+import { MyHomePanel } from "@/components/MyHomePanel";
 import { NoticesPanel } from "@/components/NoticesPanel";
+import { OperationPanel } from "@/components/OperationPanel";
 import { PropertiesPanel } from "@/components/PropertiesPanel";
 import { Spinner } from "@/components/Spinner";
 import { Alerts, StatusPanel, SupplyPanel } from "@/components/StatusPanel";
 import { useApplianceStatus } from "@/components/useApplianceStatus";
+import { useCourses } from "@/components/useCourses";
 import { describeError, formatClock, STATE_LABELS, timeAfter } from "@/lib/terms";
 
 const REFRESH_BUTTON_CLASS =
@@ -103,11 +106,10 @@ function Header({
   );
 }
 
-const REFRESHING = "状態を読み直しています";
-
 /** 1 台の洗濯機の状態・自動投入・お知らせ。 */
 function ApplianceView({ appliance }: { appliance: Appliance }) {
   const { status, error, updatedAt, loading, refresh } = useApplianceStatus(appliance.appliance_id);
+  const courses = useCourses(appliance.appliance_id);
   // 読み上げに伝える、利用者が始めた読み直しの結果 (定期的な読み取りでは変えない)。
   const [announcement, setAnnouncement] = useState("");
   const updated = updatedAt === null ? [] : [`${formatClock(updatedAt)} に更新`];
@@ -135,28 +137,45 @@ function ApplianceView({ appliance }: { appliance: Appliance }) {
     document.title = `${summary} ・ ${name}`;
   }, [status, updatedAt, error, name]);
 
+  // 読み取り中は disabled にしない。フォーカスが外れ、キーボードで操作を続けられなくなる。
+  const read = async (options: { live: boolean }) => {
+    if (loading) {
+      return;
+    }
+    setAnnouncement(options.live ? "洗濯機から直接読んでいます" : "状態を読み直しています");
+    const refreshed = await refresh(options);
+    if (options.live) {
+      setAnnouncement(refreshed ? "洗濯機から直接読みました" : "洗濯機から直接読めませんでした");
+    } else {
+      setAnnouncement(refreshed ? "状態を読み直しました" : "状態を読み直せませんでした");
+    }
+  };
   const liveText = firstLoad ? "状態を読み込んでいます" : announcement;
   return (
     <>
       <Header
         action={
-          <button
-            aria-disabled={loading || undefined}
-            className={REFRESH_BUTTON_CLASS}
-            title="最新の様子を読み直す"
-            // 読み取り中は disabled にしない。フォーカスが外れ、キーボードで操作を続けられなくなる。
-            onClick={async () => {
-              if (!loading) {
-                setAnnouncement(REFRESHING);
-                const refreshed = await refresh();
-                setAnnouncement(refreshed ? "状態を読み直しました" : "状態を読み直せませんでした");
-              }
-            }}
-            type="button"
-          >
-            {loading ? <Spinner /> : <RefreshIcon />}
-            更新
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              aria-disabled={loading || undefined}
+              className={REFRESH_BUTTON_CLASS}
+              title="クラウドが持つ状態ではなく、洗濯機から直接読みます。洗濯機と通信できないときは読めません"
+              onClick={() => read({ live: true })}
+              type="button"
+            >
+              本体から読む
+            </button>
+            <button
+              aria-disabled={loading || undefined}
+              className={REFRESH_BUTTON_CLASS}
+              title="最新の様子を読み直す"
+              onClick={() => read({ live: false })}
+              type="button"
+            >
+              {loading ? <Spinner /> : <RefreshIcon />}
+              更新
+            </button>
+          </div>
         }
         subtitle={[...updated, appliance.product_number]}
         title={name}
@@ -169,10 +188,19 @@ function ApplianceView({ appliance }: { appliance: Appliance }) {
       {status !== null && updatedAt !== null ? (
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           <StatusPanel status={status} updatedAt={updatedAt} />
-          <SupplyPanel status={status} />
+          <div className="flex flex-col gap-4">
+            <OperationPanel
+              applianceId={appliance.appliance_id}
+              courses={courses}
+              onChanged={refresh}
+              status={status}
+            />
+            <SupplyPanel applianceId={appliance.appliance_id} onChanged={refresh} status={status} />
+          </div>
         </div>
       ) : null}
       {firstLoad ? <Placeholder /> : null}
+      <MyHomePanel applianceId={appliance.appliance_id} courses={courses} />
       {/* お知らせは状態とは別に読むので、状態を読めないときも出す。 */}
       <NoticesPanel applianceId={appliance.appliance_id} />
       {status !== null && <PropertiesPanel properties={status.properties} />}
