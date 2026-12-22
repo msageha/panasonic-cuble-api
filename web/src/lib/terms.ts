@@ -106,30 +106,33 @@ export function clockAfter(from: Date, minutes: number): string {
 
 /**
  * 予約で選べる最も早い終了時刻。今に `leadMinutes` 分を足し、分が 10 の倍数でなければ 10 分単位に切り上げ、秒を落とす。
+ * API と同じく UTC の分で切り上げる (時差が 10 分の倍数でない地域で、API が拒む時刻を選ばせないように)。
  */
 export function earliestFinish(now: Date, leadMinutes: number): Date {
   const at = timeAfter(now, leadMinutes);
-  const over = at.getMinutes() % RESERVATION_STEP_MINUTES;
+  const over = at.getUTCMinutes() % RESERVATION_STEP_MINUTES;
   if (over !== 0) {
-    at.setMinutes(at.getMinutes() + RESERVATION_STEP_MINUTES - over);
+    at.setUTCMinutes(at.getUTCMinutes() + RESERVATION_STEP_MINUTES - over);
   }
-  at.setSeconds(0, 0);
+  at.setUTCSeconds(0, 0);
   return at;
 }
 
 /**
- * 予約の終わる時刻の入力 ("HH:MM") を確かめる。選べる時刻なら、API に送る値を返す。選べなければ、直し方を書いたエラーを返す。
- * 24 時間以内かどうかは、`now` より後で最も近いその時刻にするので確かめなくてよい。
+ * 選んだ予約の終わる日時を、送る時点で確かめる。選べる日時なら API に送る値を返す。選べなければ (選んだ後に時間が過ぎて
+ * 早すぎるようになった場合を含む)、直し方を書いたエラーを返す。
  */
 export function checkFinish(
-  time: string,
+  at: Date | null,
   leadMinutes: number,
 ): { finishAt: string; error: null } | { finishAt: null; error: string } {
   const now = new Date();
   const limit = earliestFinish(now, leadMinutes);
-  const at = time === "" ? null : nextOccurrence(time, now);
   if (at === null || at < limit) {
     return { finishAt: null, error: `${formatDayClock(limit)} 以降の時刻を選んでください。` };
+  }
+  if (at.getTime() - now.getTime() >= MS_PER_DAY) {
+    return { finishAt: null, error: "24 時間以内の時刻を選んでください。" };
   }
   return { finishAt: isoWithOffset(at), error: null };
 }

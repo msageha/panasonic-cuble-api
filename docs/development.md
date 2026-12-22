@@ -19,7 +19,7 @@ api/
       courses.py   コースの一覧と、運転の開始・予約等の操作の組み立て
       my_home.py   わが家流コースの運転の細かい設定の検査と表示
       supplies.py  洗剤・柔軟剤の銘柄の一覧と、自動投入の設定の組み立て
-      epc.py       状態の解読と操作・設定の組み立てで共有する property の番号
+      epc.py       状態の解読と操作・設定の組み立てで共有する property の番号と値
       models.py    クラウドとやりとりするデータと、このサーバーが返す形
       settings.py  環境変数 (CUBLE_USER_ID・CUBLE_PASSWORD)
       errors.py    例外 (main.py が HTTP status に変換する)
@@ -30,8 +30,8 @@ api/
 web/             web UI (Astro + React + Tailwind CSS)。静的ファイルにビルドする
   src/
     api/           API の呼び出し。呼ぶ関数と型は API の OpenAPI から生成し (generated.ts)、fetcher.ts で送る
-    components/    画面の部品と、状態を読み直す hook
-    lib/           表示の文言と書式、お知らせの本文 (HTML) を文字とリンクに分ける処理
+    components/    画面の部品と、状態やコースの一覧を読む hook・運転の操作や設定の変更を送る hook
+    lib/           表示の文言と書式 (予約の時刻の計算を含む)、お知らせの本文 (HTML) を文字とリンクに分ける処理
     pages/         ページと、API の /docs (Swagger UI) が読む swagger-ui-dist の配布物 (swagger-ui/[file].ts)
 ```
 

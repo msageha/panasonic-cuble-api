@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import {
   type ApplianceStatus,
@@ -186,6 +186,15 @@ export function OperationPanel({
   onChanged: () => Promise<boolean>;
 }) {
   const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  // 操作の後にフォーカスを移す求め。操作のボタンは状態に合わせて入れ替わる (押したボタンが消える) ので、残り続ける
+  // 見出しへ移す。dialog が開いたボタンへフォーカスを戻した後に移すよう、effect で行う。
+  const [focusRequest, setFocusRequest] = useState(0);
+  useEffect(() => {
+    if (focusRequest > 0) {
+      heading.current?.focus();
+    }
+  }, [focusRequest]);
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -197,6 +206,7 @@ export function OperationPanel({
   const canStart = remote && courses.state === "loaded";
 
   const done = (text: string) => {
+    setFocusRequest((request) => request + 1);
     setDialog(null);
     setMessage(`${text} 状態に反映されるまで、少しかかることがあります。`);
     onChanged();
@@ -215,7 +225,12 @@ export function OperationPanel({
 
   return (
     <section aria-labelledby={headingId} className={CARD_CLASS}>
-      <h2 className="font-bold text-lg" id={headingId}>
+      <h2
+        className="font-bold text-lg focus-visible:outline-2 focus-visible:outline-sky-600"
+        id={headingId}
+        ref={heading}
+        tabIndex={-1}
+      >
         運転
       </h2>
       <div className="mt-3 flex flex-col gap-3">

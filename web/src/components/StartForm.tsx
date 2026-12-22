@@ -10,16 +10,9 @@ import { Field, FinishTimeField, FormActions } from "@/components/forms";
 import { Spinner } from "@/components/Spinner";
 import { ERROR_CLASS, FIELD_CLASS, HINT_CLASS, LABEL_CLASS } from "@/components/styles";
 import { useAction } from "@/components/useAction";
+import { useFinishTime } from "@/components/useFinishTime";
 import { type MyHomeCoursesState, useMyHomeCourses } from "@/components/useMyHomeCourses";
-import {
-  checkFinish,
-  courseLabel,
-  earliestFinish,
-  formatDayClock,
-  INPUT_LEVEL_LABELS,
-  nextOccurrence,
-  timeInputValue,
-} from "@/lib/terms";
+import { courseLabel, formatDayClock, INPUT_LEVEL_LABELS } from "@/lib/terms";
 
 /** 洗剤・柔軟剤を入れるコース。乾燥だけのコースには投入の設定を送らない。 */
 function washes(course: Course): boolean {
@@ -30,21 +23,20 @@ function washes(course: Course): boolean {
 function describeStart(
   course: Course,
   reserve: boolean,
-  finishTime: string,
+  finishAt: Date | null,
 ): { summary: string; submitLabel: string } {
   const name = courseLabel(course);
   if (!reserve) {
     return { summary: `「${name}」を今すぐ始めます。`, submitLabel: "運転を始める" };
   }
-  if (finishTime === "") {
+  if (finishAt === null) {
     return {
       summary: `「${name}」を予約します。終わる時刻を選んでください。`,
       submitLabel: "予約する",
     };
   }
-  const now = new Date();
   return {
-    summary: `「${name}」を、${formatDayClock(nextOccurrence(finishTime, now))} に終わるように予約します。`,
+    summary: `「${name}」を、${formatDayClock(finishAt)} に終わるように予約します。`,
     submitLabel: "予約する",
   };
 }
@@ -165,14 +157,13 @@ export function StartForm({
     (courses.find((candidate) => candidate.code === status.course_code) ?? courses[0])?.code ?? "",
   );
   const [reserve, setReserve] = useState(false);
-  const [finishTime, setFinishTime] = useState("");
-  const [finishError, setFinishError] = useState<string | null>(null);
   const [detergent, setDetergent] = useState<InputLevel | "">("");
   const [softener, setSoftener] = useState<InputLevel | "">("");
   const [myHome, setMyHome] = useState("");
   const action = useAction();
   const courseId = useId();
   const course = courses.find((candidate) => candidate.code === code);
+  const finish = useFinishTime(course?.reservation_lead_minutes ?? 0);
   const { courses: myHomeCourses } = useMyHomeCourses(
     applianceId,
     course?.my_home === true ? course.code : null,
@@ -183,20 +174,19 @@ export function StartForm({
     return <p className={HINT_CLASS}>アプリから始められるコースがありません。</p>;
   }
   const reservable = course.reservation_lead_minutes > 0;
-  const { summary, submitLabel } = describeStart(course, reserve, finishTime);
+  const { summary, submitLabel } = describeStart(course, reserve, finish.at);
 
   const submit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const finish = reserve ? checkFinish(finishTime, course.reservation_lead_minutes) : null;
-    if (finish !== null && finish.error !== null) {
-      setFinishError(finish.error);
+    const finishAt = reserve ? finish.check() : null;
+    if (reserve && finishAt === null) {
       return;
     }
     const sent = await action.run(() =>
       postAppliancesApplianceIdOperation(applianceId, {
         action: "start",
         course_code: course.code,
-        finish_at: finish?.finishAt ?? null,
+        finish_at: finishAt,
         detergent: washes(course) && detergent !== "" ? detergent : null,
         softener: washes(course) && softener !== "" ? softener : null,
         my_home_course_id: course.my_home && myHome !== "" ? myHome : null,
@@ -216,7 +206,6 @@ export function StartForm({
           onChange={(event) => {
             setCode(event.target.value);
             setMyHome("");
-            setFinishError(null);
             setReserve(false);
           }}
           value={course.code}
@@ -244,9 +233,7 @@ export function StartForm({
             name="timing"
             onChange={() => {
               setReserve(true);
-              setFinishTime(
-                timeInputValue(earliestFinish(new Date(), course.reservation_lead_minutes)),
-              );
+              finish.reset();
             }}
             type="radio"
           />
@@ -256,14 +243,11 @@ export function StartForm({
         {reserve ? (
           <div className="pl-6">
             <FinishTimeField
-              error={finishError}
+              error={finish.error}
               label="終わる時刻"
               leadMinutes={course.reservation_lead_minutes}
-              onChange={(value) => {
-                setFinishTime(value);
-                setFinishError(null);
-              }}
-              value={finishTime}
+              onChange={finish.change}
+              value={finish.value}
             />
           </div>
         ) : null}

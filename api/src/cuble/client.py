@@ -272,10 +272,11 @@ class CubleClient:
 
         """
         model = await self.model(appliance_id)
+        # 運転の操作の判定は銘柄を使わないので、銘柄の一覧を読まずに解読する (一覧を読めないときも操作できるように)。
         status = _decode_status(
             await self._cloud_properties(appliance_id),
             model=model,
-            brands=await self._supply_catalog(),
+            brands=CloudSupplies(detergent=[], softener=[]),
         )
         match operation:
             case StartOperation():

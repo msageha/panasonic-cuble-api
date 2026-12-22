@@ -166,7 +166,18 @@ function NoticeItem({
         </a>
       )}
       {notice.read ? null : (
-        <MarkReadButton applianceId={applianceId} notice={notice} onRead={onRead} />
+        <MarkReadButton
+          applianceId={applianceId}
+          notice={notice}
+          onRead={(id, focused) => {
+            onRead(id);
+            // 押したボタンは既読にすると消えるので、フォーカスがまだボタンにあれば、失わないようそのお知らせの項目へ移す
+            // (待つ間に利用者が移した先は奪わない)。
+            if (focused) {
+              ref.current?.focus();
+            }
+          }}
+        />
       )}
     </li>
   );
@@ -184,6 +195,8 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
   // この画面で既読にしたお知らせ。一覧とは別に持ち、既読にする前に読み始めた続きの読み込みが一覧を置き換えても、
   // 未読の表示に戻らないようにする。
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(new Set());
+  // 既読にできたことの読み上げ。ボタンが消えるので、結果を音声でも伝える。
+  const [readMessage, setReadMessage] = useState("");
   const inFlight = useRef<AbortController | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -279,7 +292,11 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
               focus={index === focusIndex}
               key={notice.id}
               notice={readIds.has(notice.id) ? { ...notice, read: true } : notice}
-              onRead={(id) => setReadIds((current) => new Set(current).add(id))}
+              onRead={(id) => {
+                setReadIds((current) => new Set(current).add(id));
+                // 続けて既読にしても読み上げが変わるよう、どのお知らせかを含める。
+                setReadMessage(`「${notice.summary || notice.title}」を既読にしました。`);
+              }}
             />
           ))}
         </ul>
@@ -290,6 +307,9 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
         </p>
       )}
       {/* 読み込んだ結果で案内が出たときに読み上げる。案内が無いときから置いておかないと、出た時に読み上げられない。 */}
+      <p className="sr-only" role="status">
+        {readMessage}
+      </p>
       <p aria-live="polite" className="sr-only">
         {error === null ? shortage : null}
       </p>

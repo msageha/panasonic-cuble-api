@@ -1,15 +1,10 @@
-import { type SubmitEvent, useEffect, useState } from "react";
+import { type SubmitEvent, useEffect } from "react";
 
 import { postAppliancesApplianceIdOperation } from "@/api/generated";
 import { FinishTimeField, FormActions } from "@/components/forms";
 import { useAction } from "@/components/useAction";
-import {
-  checkFinish,
-  earliestFinish,
-  formatDayClock,
-  nextOccurrence,
-  timeInputValue,
-} from "@/lib/terms";
+import { useFinishTime } from "@/components/useFinishTime";
+import { formatDayClock } from "@/lib/terms";
 
 /** 予約した運転の、終わる時刻を変える。 */
 export function RescheduleForm({
@@ -25,25 +20,20 @@ export function RescheduleForm({
   onCancel: () => void;
   busyChanged: (busy: boolean) => void;
 }) {
-  const [finishTime, setFinishTime] = useState(() =>
-    timeInputValue(earliestFinish(new Date(), leadMinutes)),
-  );
-  const [finishError, setFinishError] = useState<string | null>(null);
+  const finish = useFinishTime(leadMinutes);
   const action = useAction();
   useEffect(() => busyChanged(action.busy), [action.busy, busyChanged]);
-  const now = new Date();
 
   const submit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const finish = checkFinish(finishTime, leadMinutes);
-    if (finish.error !== null) {
-      setFinishError(finish.error);
+    const finishAt = finish.check();
+    if (finishAt === null) {
       return;
     }
     const sent = await action.run(() =>
       postAppliancesApplianceIdOperation(applianceId, {
         action: "reschedule",
-        finish_at: finish.finishAt,
+        finish_at: finishAt,
       }),
     );
     if (sent) {
@@ -54,19 +44,14 @@ export function RescheduleForm({
   return (
     <form className="flex flex-col gap-4" onSubmit={submit}>
       <FinishTimeField
-        error={finishError}
+        error={finish.error}
         label="新しい終わる時刻"
         leadMinutes={leadMinutes}
-        onChange={(value) => {
-          setFinishTime(value);
-          setFinishError(null);
-        }}
-        value={finishTime}
+        onChange={finish.change}
+        value={finish.value}
       />
-      {finishTime === "" ? null : (
-        <p className="font-medium">
-          予約を、{formatDayClock(nextOccurrence(finishTime, now))} に終わるように変えます。
-        </p>
+      {finish.at === null ? null : (
+        <p className="font-medium">予約を、{formatDayClock(finish.at)} に終わるように変えます。</p>
       )}
       <FormActions
         busy={action.busy}

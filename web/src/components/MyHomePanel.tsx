@@ -1,4 +1,4 @@
-import { type SubmitEvent, useEffect, useId, useState } from "react";
+import { type SubmitEvent, useEffect, useId, useRef, useState } from "react";
 
 import {
   type Course,
@@ -127,6 +127,15 @@ function MyHomeSection({ applianceId, course }: { applianceId: string; course: C
   const [editing, setEditing] = useState<Editing>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  // 削除した後にフォーカスを移す求め。dialog は閉じると開いたボタン (消した項目の「削除」) へフォーカスを戻すので、
+  // その後に、残る「登録する」ボタンへ移す。
+  const [focusRequest, setFocusRequest] = useState(0);
+  const registerButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focusRequest > 0) {
+      registerButton.current?.focus();
+    }
+  }, [focusRequest]);
   const edit = (next: Editing) => {
     setMessage("");
     setEditing(next);
@@ -138,6 +147,9 @@ function MyHomeSection({ applianceId, course }: { applianceId: string; course: C
     }
   };
   const done = (text: string) => {
+    if (editing?.kind === "delete") {
+      setFocusRequest((request) => request + 1);
+    }
     setEditing(null);
     setMessage(text);
     reload();
@@ -151,6 +163,7 @@ function MyHomeSection({ applianceId, course }: { applianceId: string; course: C
         <button
           className={SECONDARY_ON_PANEL_BUTTON_CLASS}
           onClick={() => edit({ kind: "create" })}
+          ref={registerButton}
           type="button"
         >
           登録する
