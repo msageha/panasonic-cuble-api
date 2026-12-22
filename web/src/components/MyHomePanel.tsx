@@ -87,11 +87,19 @@ function dialogTitle(editing: Editing): string {
 /** 登録したわが家流コースの 1 件と、変える・削除のボタン。 */
 function RegisteredItem({
   registered,
+  stale,
   onEdit,
 }: {
   registered: MyHomeCourse;
+  /** 一覧を読み直している間。前の内容で変えると、直前の変更を戻してしまうので、変える・削除を受け付けない。 */
+  stale: boolean;
   onEdit: (editing: Editing) => void;
 }) {
+  const edit = (next: Editing) => {
+    if (!stale) {
+      onEdit(next);
+    }
+  };
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 py-2">
       <div className="min-w-0">
@@ -100,16 +108,18 @@ function RegisteredItem({
       </div>
       <div className="flex gap-2">
         <button
+          aria-disabled={stale || undefined}
           className={SECONDARY_ON_PANEL_BUTTON_CLASS}
-          onClick={() => onEdit({ kind: "update", target: registered })}
+          onClick={() => edit({ kind: "update", target: registered })}
           type="button"
         >
           変える
           <span className="sr-only">: {registered.name}</span>
         </button>
         <button
+          aria-disabled={stale || undefined}
           className={SECONDARY_ON_PANEL_BUTTON_CLASS}
-          onClick={() => onEdit({ kind: "delete", target: registered })}
+          onClick={() => edit({ kind: "delete", target: registered })}
           type="button"
         >
           削除
@@ -185,7 +195,12 @@ function MyHomeSection({ applianceId, course }: { applianceId: string; course: C
       {courses.state === "loaded" && courses.courses.length > 0 ? (
         <ul className="mt-2 divide-y divide-slate-200 dark:divide-slate-700">
           {courses.courses.map((registered) => (
-            <RegisteredItem key={registered.id} onEdit={edit} registered={registered} />
+            <RegisteredItem
+              key={registered.id}
+              onEdit={edit}
+              registered={registered}
+              stale={courses.stale}
+            />
           ))}
         </ul>
       ) : null}

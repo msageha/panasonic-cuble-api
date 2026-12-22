@@ -10,15 +10,9 @@ import {
   type SupplySettings,
   type SupplyStatus,
 } from "@/api/generated";
+import { FormActions } from "@/components/forms";
 import { Spinner } from "@/components/Spinner";
-import {
-  ERROR_CLASS,
-  FIELD_CLASS,
-  HINT_CLASS,
-  LABEL_CLASS,
-  PRIMARY_BUTTON_CLASS,
-  SECONDARY_BUTTON_CLASS,
-} from "@/components/styles";
+import { ERROR_CLASS, FIELD_CLASS, HINT_CLASS, LABEL_CLASS } from "@/components/styles";
 import { useAction } from "@/components/useAction";
 import { describeError } from "@/lib/terms";
 
@@ -255,52 +249,38 @@ export function SupplySettingsForm({
         }}
         supply={initial.softener}
       />
-      <fieldset className="flex flex-col gap-1">
-        <legend className={LABEL_CLASS}>自動投入を使うときのすすぎ</legend>
-        <div className="flex gap-4">
-          {([1, 2] as const).map((times) => (
-            <label className="flex min-h-11 items-center gap-2" key={times}>
-              <input
-                checked={rinse === times}
-                name="rinse"
-                onChange={() => {
-                  setRinse(times);
-                  setFormError(null);
-                }}
-                type="radio"
-              />
-              {times} 回
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      {/* すすぎの回数は機器が返す今の設定に重ねて書くので、機器が返していなければ変えられない。 */}
+      {initial.rinse_times === null ? null : (
+        <fieldset className="flex flex-col gap-1">
+          <legend className={LABEL_CLASS}>自動投入を使うときのすすぎ</legend>
+          <div className="flex gap-4">
+            {([1, 2] as const).map((times) => (
+              <label className="flex min-h-11 items-center gap-2" key={times}>
+                <input
+                  checked={rinse === times}
+                  name="rinse"
+                  onChange={() => {
+                    setRinse(times);
+                    setFormError(null);
+                  }}
+                  type="radio"
+                />
+                {times} 回
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <p className={HINT_CLASS}>
         銘柄を変えると、投入の設定も変わります
         (「未設定」は手で入れる設定に、ほかの銘柄はその量で自動投入する設定に)。
       </p>
-      {formError !== null && (
-        <p className={ERROR_CLASS} role="alert">
-          {formError}
-        </p>
-      )}
-      {action.error !== null && (
-        <p className={ERROR_CLASS} role="alert">
-          {action.error}
-        </p>
-      )}
-      <div className="flex flex-wrap justify-end gap-2">
-        <button className={SECONDARY_BUTTON_CLASS} onClick={onCancel} type="button">
-          やめる
-        </button>
-        <button
-          aria-disabled={action.busy || undefined}
-          className={PRIMARY_BUTTON_CLASS}
-          type="submit"
-        >
-          {action.busy ? <Spinner /> : null}
-          設定を変える
-        </button>
-      </div>
+      <FormActions
+        busy={action.busy}
+        error={formError ?? action.error}
+        onCancel={onCancel}
+        submitLabel="設定を変える"
+      />
     </form>
   );
 }

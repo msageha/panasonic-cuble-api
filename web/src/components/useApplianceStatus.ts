@@ -17,7 +17,7 @@ export interface ApplianceStatusState {
    * 読み直す。読めたら true、失敗したか、より新しい読み取りに打ち切られたら false。`live` なら、クラウドが持つ状態ではなく
    * 洗濯機から直接読む (クラウドが洗濯機と通信できないときは失敗する)。
    */
-  refresh: (live?: boolean) => Promise<boolean>;
+  refresh: (options?: { live: boolean }) => Promise<boolean>;
 }
 
 /**
@@ -34,7 +34,7 @@ export function useApplianceStatus(applianceId: string): ApplianceStatusState {
   const lastReadStartedAt = useRef(Number.NEGATIVE_INFINITY);
 
   const refresh = useCallback(
-    async (live = false) => {
+    async ({ live } = { live: false }) => {
       inFlight.current?.abort();
       const controller = new AbortController();
       inFlight.current = controller;

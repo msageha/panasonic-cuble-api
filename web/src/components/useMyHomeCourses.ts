@@ -9,7 +9,8 @@ import { describeError } from "@/lib/terms";
 export type MyHomeCoursesState =
   | { state: "idle" }
   | { state: "loading" }
-  | { state: "loaded"; code: string; courses: MyHomeCourse[] }
+  /** `stale` は、読み直している間の前の一覧 (登録・変更・削除の前の内容のことがある)。 */
+  | { state: "loaded"; code: string; courses: MyHomeCourse[]; stale: boolean }
   | { state: "error"; message: string };
 
 /**
@@ -34,14 +35,16 @@ export function useMyHomeCourses(
     // 同じコースの読み直しの間は前の一覧を残し、一覧が消えて画面がずれないようにする。別のコースの一覧は残さない
     // (残すと、新しいコースに前のコースのわが家流コースを選べてしまう)。
     setCourses((current) =>
-      current.state === "loaded" && current.code === code ? current : { state: "loading" },
+      current.state === "loaded" && current.code === code
+        ? { ...current, stale: true }
+        : { state: "loading" },
     );
     getAppliancesApplianceIdCoursesCourseCodeMyHomeCourses(applianceId, code, {
       signal: controller.signal,
     })
       .then((result) => {
         if (!controller.signal.aborted) {
-          setCourses({ state: "loaded", code, courses: result.courses });
+          setCourses({ state: "loaded", code, courses: result.courses, stale: false });
         }
       })
       .catch((cause: unknown) => {

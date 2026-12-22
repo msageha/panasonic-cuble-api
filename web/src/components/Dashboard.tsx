@@ -106,9 +106,6 @@ function Header({
   );
 }
 
-const REFRESHING = "状態を読み直しています";
-const READING_LIVE = "洗濯機から直接読んでいます";
-
 /** 1 台の洗濯機の状態・自動投入・お知らせ。 */
 function ApplianceView({ appliance }: { appliance: Appliance }) {
   const { status, error, updatedAt, loading, refresh } = useApplianceStatus(appliance.appliance_id);
@@ -140,6 +137,19 @@ function ApplianceView({ appliance }: { appliance: Appliance }) {
     document.title = `${summary} ・ ${name}`;
   }, [status, updatedAt, error, name]);
 
+  // 読み取り中は disabled にしない。フォーカスが外れ、キーボードで操作を続けられなくなる。
+  const read = async (options: { live: boolean }) => {
+    if (loading) {
+      return;
+    }
+    setAnnouncement(options.live ? "洗濯機から直接読んでいます" : "状態を読み直しています");
+    const refreshed = await refresh(options);
+    if (options.live) {
+      setAnnouncement(refreshed ? "洗濯機から直接読みました" : "洗濯機から直接読めませんでした");
+    } else {
+      setAnnouncement(refreshed ? "状態を読み直しました" : "状態を読み直せませんでした");
+    }
+  };
   const liveText = firstLoad ? "状態を読み込んでいます" : announcement;
   return (
     <>
@@ -150,15 +160,7 @@ function ApplianceView({ appliance }: { appliance: Appliance }) {
               aria-disabled={loading || undefined}
               className={REFRESH_BUTTON_CLASS}
               title="クラウドが持つ状態ではなく、洗濯機から直接読みます。洗濯機と通信できないときは読めません"
-              onClick={async () => {
-                if (!loading) {
-                  setAnnouncement(READING_LIVE);
-                  const refreshed = await refresh(true);
-                  setAnnouncement(
-                    refreshed ? "洗濯機から直接読みました" : "洗濯機から直接読めませんでした",
-                  );
-                }
-              }}
+              onClick={() => read({ live: true })}
               type="button"
             >
               本体から読む
@@ -167,16 +169,7 @@ function ApplianceView({ appliance }: { appliance: Appliance }) {
               aria-disabled={loading || undefined}
               className={REFRESH_BUTTON_CLASS}
               title="最新の様子を読み直す"
-              // 読み取り中は disabled にしない。フォーカスが外れ、キーボードで操作を続けられなくなる。
-              onClick={async () => {
-                if (!loading) {
-                  setAnnouncement(REFRESHING);
-                  const refreshed = await refresh();
-                  setAnnouncement(
-                    refreshed ? "状態を読み直しました" : "状態を読み直せませんでした",
-                  );
-                }
-              }}
+              onClick={() => read({ live: false })}
               type="button"
             >
               {loading ? <Spinner /> : <RefreshIcon />}

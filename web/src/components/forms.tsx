@@ -9,7 +9,8 @@ import {
   PRIMARY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
 } from "@/components/styles";
-import { earliestFinish, formatDayClock } from "@/lib/terms";
+import { earliestFinish } from "@/lib/reservation";
+import { formatDayClock } from "@/lib/terms";
 
 const FIELD_ERROR_CLASS = "text-red-800 text-sm dark:text-red-300";
 /** 予約の終わる時刻は 10 分単位で選ぶ (API が 10 分単位に切り上げた時刻から受け付ける)。 */

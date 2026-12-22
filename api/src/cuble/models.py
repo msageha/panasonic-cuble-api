@@ -143,7 +143,7 @@ class CloudSupply(BaseModel):
 
     def display_name(self) -> str:
         """商品名を 1 行にする (公式アプリの表示のための改行を含むので)。"""
-        return " ".join(self.name.split()) or self.name
+        return " ".join(self.name.split())
 
 
 class CloudSupplies(BaseModel):
@@ -440,7 +440,7 @@ class SupplyStatus(BaseModel):
 
     mode: str | None = Field(description="投入の設定 (自動投入なし・標準等)")
     brand: str | None = Field(
-        description="機器に設定した銘柄の名前。`GET /api/supply-brands` の一覧にあればその商品名、無ければ機器の表示 (カタカナの読み) を 1 行にしたもの。未設定なら null"
+        description="機器に設定した銘柄の名前。`GET /api/supply-brands` の一覧にあればその商品名 (未設定もその一覧の名前)、無ければ機器の表示 (カタカナの読み) を 1 行にしたもの。機器が示していなければ null"
     )
     brand_id: str | None = Field(
         description="機器に設定した銘柄の、`GET /api/supply-brands` の一覧での ID。一覧に無い銘柄 (本体で選んだ銘柄) では null"

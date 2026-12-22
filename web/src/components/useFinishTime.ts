@@ -1,6 +1,23 @@
 import { useCallback, useState } from "react";
 
-import { checkFinish, earliestFinish, nextOccurrence, timeInputValue } from "@/lib/terms";
+import { checkFinish, earliestFinish } from "@/lib/reservation";
+
+const PAD_WIDTH = 2;
+
+/** `<input type="time">` の値 ("HH:MM") を、`now` より後で最も近いその時刻にする。 */
+function nextOccurrence(time: string, now: Date): Date {
+  const [hours, minutes] = time.split(":").map(Number);
+  const at = new Date(now);
+  at.setHours(hours ?? 0, minutes ?? 0, 0, 0);
+  if (at <= now) {
+    at.setDate(at.getDate() + 1);
+  }
+  return at;
+}
+
+function timeInputValue(at: Date): string {
+  return `${String(at.getHours()).padStart(PAD_WIDTH, "0")}:${String(at.getMinutes()).padStart(PAD_WIDTH, "0")}`;
+}
 
 export interface FinishTimeState {
   /** `<input type="time">` の値 ("HH:MM")。 */
@@ -21,19 +38,15 @@ export interface FinishTimeState {
  * 過ぎたときに、画面に出していない翌日の同じ時刻を予約してしまうため。
  */
 export function useFinishTime(leadMinutes: number): FinishTimeState {
-  const [value, setValue] = useState(() => timeInputValue(earliestFinish(new Date(), leadMinutes)));
   const [at, setAt] = useState<Date | null>(() => earliestFinish(new Date(), leadMinutes));
   const [error, setError] = useState<string | null>(null);
 
   const change = useCallback((next: string) => {
-    setValue(next);
     setAt(next === "" ? null : nextOccurrence(next, new Date()));
     setError(null);
   }, []);
   const reset = useCallback(() => {
-    const earliest = earliestFinish(new Date(), leadMinutes);
-    setValue(timeInputValue(earliest));
-    setAt(earliest);
+    setAt(earliestFinish(new Date(), leadMinutes));
     setError(null);
   }, [leadMinutes]);
   const check = () => {
@@ -44,5 +57,5 @@ export function useFinishTime(leadMinutes: number): FinishTimeState {
     }
     return result.finishAt;
   };
-  return { value, at, error, change, reset, check };
+  return { value: at === null ? "" : timeInputValue(at), at, error, change, reset, check };
 }

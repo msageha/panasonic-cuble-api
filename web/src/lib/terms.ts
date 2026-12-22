@@ -11,9 +11,6 @@ const HTTP_GATEWAY_TIMEOUT = 504;
 const MINUTES_PER_HOUR = 60;
 const MS_PER_MINUTE = 60_000;
 const MS_PER_DAY = 86_400_000;
-/** 予約の終了時刻は、この分の単位に切り上げた時刻から選べる (API と同じ規則)。 */
-const RESERVATION_STEP_MINUTES = 10;
-const PAD_WIDTH = 2;
 /** 画面の文言は日本語だけなので、時刻と日付もブラウザの言語によらず日本語の書式にする。 */
 const LOCALE = "ja-JP";
 
@@ -102,63 +99,6 @@ export function formatDayClock(at: Date): string {
 /** `from` から `minutes` 分後の時刻を、formatDayClock の形にする。 */
 export function clockAfter(from: Date, minutes: number): string {
   return formatDayClock(timeAfter(from, minutes));
-}
-
-/**
- * 予約で選べる最も早い終了時刻。今に `leadMinutes` 分を足し、分が 10 の倍数でなければ 10 分単位に切り上げ、秒を落とす。
- * API と同じく UTC の分で切り上げる (時差が 10 分の倍数でない地域で、API が拒む時刻を選ばせないように)。
- */
-export function earliestFinish(now: Date, leadMinutes: number): Date {
-  const at = timeAfter(now, leadMinutes);
-  const over = at.getUTCMinutes() % RESERVATION_STEP_MINUTES;
-  if (over !== 0) {
-    at.setUTCMinutes(at.getUTCMinutes() + RESERVATION_STEP_MINUTES - over);
-  }
-  at.setUTCSeconds(0, 0);
-  return at;
-}
-
-/**
- * 選んだ予約の終わる日時を、送る時点で確かめる。選べる日時なら API に送る値を返す。選べなければ (選んだ後に時間が過ぎて
- * 早すぎるようになった場合を含む)、直し方を書いたエラーを返す。
- */
-export function checkFinish(
-  at: Date | null,
-  leadMinutes: number,
-): { finishAt: string; error: null } | { finishAt: null; error: string } {
-  const now = new Date();
-  const limit = earliestFinish(now, leadMinutes);
-  if (at === null || at < limit) {
-    return { finishAt: null, error: `${formatDayClock(limit)} 以降の時刻を選んでください。` };
-  }
-  if (at.getTime() - now.getTime() >= MS_PER_DAY) {
-    return { finishAt: null, error: "24 時間以内の時刻を選んでください。" };
-  }
-  return { finishAt: isoWithOffset(at), error: null };
-}
-
-/** `<input type="time">` の値 ("HH:MM") を、`now` より後で最も近いその時刻にする。 */
-export function nextOccurrence(time: string, now: Date): Date {
-  const [hours, minutes] = time.split(":").map(Number);
-  const at = new Date(now);
-  at.setHours(hours ?? 0, minutes ?? 0, 0, 0);
-  if (at <= now) {
-    at.setDate(at.getDate() + 1);
-  }
-  return at;
-}
-
-/** 時刻を `<input type="time">` の値 ("HH:MM") にする。 */
-export function timeInputValue(at: Date): string {
-  return `${String(at.getHours()).padStart(PAD_WIDTH, "0")}:${String(at.getMinutes()).padStart(PAD_WIDTH, "0")}`;
-}
-
-/** 時刻を、ブラウザのタイムゾーンの時差を付けた ISO 8601 の文字列にする (API はタイムゾーン付きの時刻を求める)。 */
-export function isoWithOffset(at: Date): string {
-  const pad = (value: number) => String(Math.abs(value)).padStart(PAD_WIDTH, "0");
-  const offset = -at.getTimezoneOffset();
-  const sign = offset < 0 ? "-" : "+";
-  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}:00${sign}${pad(Math.trunc(offset / MINUTES_PER_HOUR))}:${pad(offset % MINUTES_PER_HOUR)}`;
 }
 
 /**
