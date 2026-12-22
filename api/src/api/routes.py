@@ -26,6 +26,7 @@ router = APIRouter(prefix="/api")
 
 # appliance_id は base64 で `/` を含みうるので、path の convertor で `/` も受け付ける。
 _APPLIANCE = "/appliances/{appliance_id:path}"
+_MY_HOME_COURSE = f"{_APPLIANCE}/courses/{{course_code}}/my-home-courses"
 # main の exception handler が cuble の例外から変換する status。
 _CLOUD_ERRORS: dict[int | str, dict[str, Any]] = {
     500: {
@@ -46,7 +47,6 @@ _APPLIANCE_ERRORS: dict[int | str, dict[str, Any]] = {
     404: {"description": "アカウントにその ID の機器が登録されていない"},
     **_CLOUD_ERRORS,
 }
-_MY_HOME_COURSE = f"{_APPLIANCE}/courses/{{course_code}}/my-home-courses"
 _WRITE_ERRORS: dict[int | str, dict[str, Any]] = {
     **_APPLIANCE_ERRORS,
     502: {
@@ -81,6 +81,12 @@ _MY_HOME_WRITE_ERRORS: dict[int | str, dict[str, Any]] = {
         "description": "本文の形が誤っているか、コースが機種に無い・わが家流のコースでない、設定の値や組み合わせが受け付けられない"
     },
 }
+_SETTING_ERRORS: dict[int | str, dict[str, Any]] = {
+    **_WRITE_ERRORS,
+    422: {
+        "description": "本文の形が誤っているか、銘柄が一覧に無い・量を指定できない銘柄に量を指定した・機種がその設定を書けない"
+    },
+}
 _CourseCode = Annotated[
     str,
     Path(
@@ -88,18 +94,6 @@ _CourseCode = Annotated[
         description="コースの値 (`GET .../courses` の code)",
     ),
 ]
-_SETTING_ERRORS: dict[int | str, dict[str, Any]] = {
-    **_APPLIANCE_ERRORS,
-    422: {
-        "description": "本文の形が誤っているか、銘柄が一覧に無い・量を指定できない銘柄に量を指定した・機種がその設定を書けない"
-    },
-    502: {
-        "description": "Panasonic のクラウドか Auth0 とつながらないか、エラーを返したか、応答を解釈できないか、機器が設定を受け付けなかった"
-    },
-    504: {
-        "description": "Panasonic のクラウドか Auth0 が期限までに応答しない。機器に設定が届いたかは分からないので、状態を読んで確かめる"
-    },
-}
 
 
 class Health(BaseModel):

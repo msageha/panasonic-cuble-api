@@ -6,7 +6,8 @@
 
 from datetime import datetime, timedelta
 
-from cuble.errors import CubleSettingError, CubleStateError
+from cuble import epc
+from cuble.errors import CubleApiError, CubleSettingError, CubleStateError
 from cuble.models import (
     ApplianceModel,
     ApplianceStatus,
@@ -19,28 +20,23 @@ from cuble.models import (
     StartOperation,
 )
 
-COURSE = "00D0"
 _OPERATION = "00B2"
 # 機種の仕様は 00B2 に一時停止 (42) も挙げるが、洗濯機は運転中に遠隔からの一時停止を受け付けず
 # (クラウドが L3E11-018-1302 で拒む)、公式アプリも送らないので、開始 (41) だけを書く。
 _START = "41"
-_RESERVATION = "0090"
-_RESERVATION_ON = "41"
 _RESERVATION_OFF = "42"
-_RESERVATION_FINISH = "0092"
-_DETERGENT_MODE = "0132"
-_SOFTENER_MODE = "0133"
 # わが家流のコースのサブモード。お好みは本体に登録した設定を、わが家流オリジナルは同じ要求で書く設定を使う。
 # わが家流オリジナルは、クラウドに登録するわが家流コースの基のコース (コースの値に続ける) にも使う。
 _PREFERENCE = "01"
 MY_HOME_ORIGINAL = "0B"
-# laundry/command のコースの種類。公式アプリは、洗濯をするコースにだけ投入モードを書く。
+# laundry/command のコースの種類。
 _COURSE_KINDS = {
     "01": CourseKind.WASHING_AND_DRYING,
     "02": CourseKind.WASHING,
     "03": CourseKind.DRYING,
 }
-_WASHING_KINDS = {"01", "02"}
+# 公式アプリは、洗濯をするコースにだけ投入モードを書く。
+_WASHING_KINDS = {CourseKind.WASHING_AND_DRYING, CourseKind.WASHING}
 # laundry/command の投入方法の種類のうち、自動投入の量を選べるもの。ほかの種類のコースは手動で入れる。
 _AUTO_INPUT_MODES = {1, 2, 5}
 _INPUT_LEVELS = {
@@ -58,7 +54,7 @@ def describe_courses(model: ApplianceModel, *, infos: list[CloudCourseInfo]) -> 
     names = {
         option.value: option.label
         for spec in model.properties
-        if spec.id == COURSE
+        if spec.id == epc.COURSE
         for option in spec.options
     }
     return Courses(
@@ -94,20 +90,18 @@ def encode_start(
         operation: 開始の操作。
         status: 機器の今の状態。投入の指定を省いたときは、今の投入モードを使う。
         course: 始めるコースの情報。
-        my_home: わが家流の設定 (property の番号と値)。わが家流のコース (related_cmd_id のあるコース) でだけ渡す。
-            使わなければ None。
+        my_home: わが家流のコース (related_cmd_id のあるコース) で書く、わが家流の設定 (property の番号と値)。
+            None なら、本体に登録した「お好み」の設定で動く。
         now: 今の時刻。予約の終了までの時間を決める。
 
     Raises:
         CubleStateError: 運転の前の待機中でないか、本体で遠隔操作を許可していないとき。
         CubleSettingError: アプリから始められないコースか、予約できないコースを予約したか、終了時刻が早すぎる・24 時間より先のとき。
-        ValueError: 投入の指定を省いたのに、機器が投入モードの値を返していないとき。
+        CubleApiError: 投入の指定を省いたのに、機器が投入モードの値を返していないとき。
 
     """
     _require_remote(status)
-    if status.state != OperationState.WAITING:
-        msg = f"the appliance is {status.state}, not waiting to start"
-        raise CubleStateError(msg)
+    _require_state(status, expected=OperationState.WAITING)
     if not course.app_available:
         msg = f"course {course.value} cannot be started from the app"
         raise CubleSettingError(msg)
@@ -119,27 +113,25 @@ def encode_start(
         msg = f"course {course.value} cannot be reserved"
         raise CubleSettingError(msg)
     else:
-        commands[_RESERVATION_FINISH] = _time_to_finish(
+        commands[epc.RESERVATION_FINISH] = _time_to_finish(
             operation.finish_at, lead_minutes=course.specifiable_time, now=now
         )
-        commands[_RESERVATION] = _RESERVATION_ON
-    commands[COURSE] = course.value
+        commands[epc.RESERVATION] = epc.RESERVATION_ON
+    commands[epc.COURSE] = course.value
     if course.related_cmd_id:
         commands[course.related_cmd_id] = (
             _PREFERENCE if my_home is None else MY_HOME_ORIGINAL
         )
-    if course.wash_dry_course_code in _WASHING_KINDS:
-        # 空の値は書けないので、値が無いものとして扱う (指定が無ければ ValueError で送る前に止める)。
-        current = {prop.id: prop.value for prop in status.properties if prop.value}
-        commands[_DETERGENT_MODE] = _input_mode(
+    if _COURSE_KINDS.get(course.wash_dry_course_code) in _WASHING_KINDS:
+        commands[epc.DETERGENT_MODE] = _input_mode(
             operation.detergent,
             input_mode=course.detergent_input_mode,
-            current=current.get(_DETERGENT_MODE),
+            current=status.property_value(epc.DETERGENT_MODE),
         )
-        commands[_SOFTENER_MODE] = _input_mode(
+        commands[epc.SOFTENER_MODE] = _input_mode(
             operation.softener,
             input_mode=course.softener_input_mode,
-            current=current.get(_SOFTENER_MODE),
+            current=status.property_value(epc.SOFTENER_MODE),
         )
     commands.update(my_home or {})
     return commands
@@ -154,18 +146,20 @@ def encode_start_now(status: ApplianceStatus) -> dict[str, str]:
 
     """
     _require_remote(status)
-    _require_state(status, OperationState.RESERVED)
+    _require_state(status, expected=OperationState.RESERVED)
     return {_OPERATION: _START}
 
 
 def encode_cancel_reservation(status: ApplianceStatus) -> dict[str, str]:
     """
+    予約を取り消す値を返す。
+
     Raises:
         CubleStateError: 予約中でないとき。
 
     """
-    _require_state(status, OperationState.RESERVED)
-    return {_RESERVATION: _RESERVATION_OFF}
+    _require_state(status, expected=OperationState.RESERVED)
+    return {epc.RESERVATION: _RESERVATION_OFF}
 
 
 def encode_reschedule(
@@ -187,20 +181,20 @@ def encode_reschedule(
     Raises:
         CubleStateError: 予約中でないか、本体で遠隔操作を許可していないとき。
         CubleSettingError: 終了時刻が早すぎる・24 時間より先のとき。
-        ValueError: 予約したコースが機種のコースに無いとき。
+        CubleApiError: 予約したコースが機種のコースに無いとき。
 
     """
     _require_remote(status)
-    _require_state(status, OperationState.RESERVED)
+    _require_state(status, expected=OperationState.RESERVED)
     for course in courses:
         if course.value == status.course_code:
             return {
-                _RESERVATION_FINISH: _time_to_finish(
+                epc.RESERVATION_FINISH: _time_to_finish(
                     finish_at, lead_minutes=course.specifiable_time, now=now
                 )
             }
     msg = f"the reserved course {status.course_code} is not a course of the appliance model"
-    raise ValueError(msg)
+    raise CubleApiError(msg)
 
 
 def _require_remote(status: ApplianceStatus) -> None:
@@ -210,9 +204,9 @@ def _require_remote(status: ApplianceStatus) -> None:
         raise CubleStateError(msg)
 
 
-def _require_state(status: ApplianceStatus, *states: OperationState) -> None:
-    if status.state not in states:
-        msg = f"the appliance is {status.state}; the operation needs {' or '.join(states)}"
+def _require_state(status: ApplianceStatus, *, expected: OperationState) -> None:
+    if status.state != expected:
+        msg = f"the appliance is {status.state}; the operation needs {expected}"
         raise CubleStateError(msg)
 
 
@@ -249,5 +243,5 @@ def _input_mode(
         return _INPUT_LEVELS[level]
     if current is None:
         msg = "the appliance did not return its input mode"
-        raise ValueError(msg)
+        raise CubleApiError(msg)
     return current

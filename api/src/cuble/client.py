@@ -13,9 +13,9 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from cuble import epc
 from cuble.auth import REQUEST_TIMEOUT_SECONDS, Authenticator
 from cuble.courses import (
-    COURSE,
     MY_HOME_ORIGINAL,
     describe_courses,
     encode_cancel_reservation,
@@ -69,13 +69,8 @@ from cuble.my_home import (
     describe_my_home_options,
     encode_my_home_settings,
 )
-from cuble.status import (
-    check_writable,
-    decode_status,
-    describe_model,
-    describe_supply_brands,
-    encode_supply_settings,
-)
+from cuble.status import decode_status, describe_model
+from cuble.supplies import describe_supply_brands, encode_supply_settings
 
 _API_URL = "https://app.wad.apws.panasonic.com/laundry/v5/"
 # device/control の cmd_type。
@@ -175,12 +170,8 @@ class CubleClient:
                 CloudProperty(id=cmd.id, params=cmd.params or []) for cmd in result.cmds
             ]
         else:
-            properties = (await self._cloud_status(appliance_id)).status
-        try:
-            return decode_status(properties=properties, model=model)
-        except ValueError as e:
-            msg = f"cannot decode the status of the appliance: {e}"
-            raise CubleApiError(msg) from e
+            properties = await self._cloud_properties(appliance_id)
+        return _decode_status(properties, model=model)
 
     async def notices(self, appliance_id: str, *, offset: int, limit: int) -> Notices:
         """
@@ -277,41 +268,34 @@ class CubleClient:
 
         """
         model = await self.model(appliance_id)
-        try:
-            status = decode_status(
-                properties=(await self._cloud_status(appliance_id)).status, model=model
-            )
-            match operation:
-                case StartOperation():
-                    course = await self._course_info(
-                        appliance_id, model=model, code=operation.course_code
-                    )
-                    my_home = await self._my_home_commands(
-                        appliance_id, operation=operation, course=course
-                    )
-                    commands = encode_start(
-                        operation,
-                        status=status,
-                        course=course,
-                        my_home=my_home,
-                        now=datetime.now(UTC),
-                    )
-                case StartNowOperation():
-                    commands = encode_start_now(status)
-                case CancelReservationOperation():
-                    commands = encode_cancel_reservation(status)
-                case RescheduleOperation():
-                    courses = await self._course_infos(appliance_id, model=model)
-                    commands = encode_reschedule(
-                        operation.finish_at,
-                        status=status,
-                        courses=courses,
-                        now=datetime.now(UTC),
-                    )
-        except ValueError as e:
-            msg = f"cannot read the current state of the appliance: {e}"
-            raise CubleApiError(msg) from e
-        check_writable(set(commands), model=model)
+        status = _decode_status(await self._cloud_properties(appliance_id), model=model)
+        match operation:
+            case StartOperation():
+                course = await self._course_info(
+                    appliance_id, model=model, code=operation.course_code
+                )
+                my_home = await self._my_home_commands(
+                    appliance_id, model=model, operation=operation, course=course
+                )
+                commands = encode_start(
+                    operation,
+                    status=status,
+                    course=course,
+                    my_home=my_home,
+                    now=datetime.now(UTC),
+                )
+            case StartNowOperation():
+                commands = encode_start_now(status)
+            case CancelReservationOperation():
+                commands = encode_cancel_reservation(status)
+            case RescheduleOperation():
+                commands = encode_reschedule(
+                    operation.finish_at,
+                    status=status,
+                    courses=await self._course_infos(appliance_id, model=model),
+                    now=datetime.now(UTC),
+                )
+        model.check_writable(commands)
         await self._control(
             appliance_id, model=model, cmd_type=_WRITE, commands=commands
         )
@@ -331,10 +315,11 @@ class CubleClient:
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
         """
-        course = await self._my_home_course_info(appliance_id, code=course_code)
-        view = await self._custom_view(
-            appliance_id, course=course, view_id=_REGISTER_VIEW
+        model = await self.model(appliance_id)
+        course = await self._my_home_course_info(
+            appliance_id, model=model, code=course_code
         )
+        view = await self._custom_view(model, course=course, view_id=_REGISTER_VIEW)
         return describe_my_home_options(view)
 
     async def my_home_courses(
@@ -352,9 +337,12 @@ class CubleClient:
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
         """
-        course = await self._my_home_course_info(appliance_id, code=course_code)
+        model = await self.model(appliance_id)
+        course = await self._my_home_course_info(
+            appliance_id, model=model, code=course_code
+        )
         options = describe_my_home_options(
-            await self._custom_view(appliance_id, course=course, view_id=_EDIT_VIEW)
+            await self._custom_view(model, course=course, view_id=_EDIT_VIEW)
         )
         return MyHomeCourses(
             courses=[
@@ -378,10 +366,11 @@ class CubleClient:
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
         """
-        info = await self._my_home_course_info(appliance_id, code=course_code)
-        view = await self._custom_view(
-            appliance_id, course=info, view_id=_REGISTER_VIEW
+        model = await self.model(appliance_id)
+        info = await self._my_home_course_info(
+            appliance_id, model=model, code=course_code
         )
+        view = await self._custom_view(model, course=info, view_id=_REGISTER_VIEW)
         await self._post_customer_course(
             appliance_id,
             course=info,
@@ -414,11 +403,14 @@ class CubleClient:
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
         """
-        info = await self._my_home_course_info(appliance_id, code=course_code)
+        model = await self.model(appliance_id)
+        info = await self._my_home_course_info(
+            appliance_id, model=model, code=course_code
+        )
         existing = await self._customer_course(
             appliance_id, course=info, course_id=course_id
         )
-        view = await self._custom_view(appliance_id, course=info, view_id=_EDIT_VIEW)
+        view = await self._custom_view(model, course=info, view_id=_EDIT_VIEW)
         await self._post_customer_course(
             appliance_id,
             course=info,
@@ -447,7 +439,10 @@ class CubleClient:
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
         """
-        info = await self._my_home_course_info(appliance_id, code=course_code)
+        model = await self.model(appliance_id)
+        info = await self._my_home_course_info(
+            appliance_id, model=model, code=course_code
+        )
         existing = await self._customer_course(
             appliance_id, course=info, course_id=course_id
         )
@@ -460,9 +455,7 @@ class CubleClient:
             body={
                 "id": existing.id,
                 "name": existing.name,
-                "cmds": _cmds(
-                    {cmd.id: cmd.params[0].value for cmd in existing.cmds if cmd.params}
-                ),
+                "cmds": _cmds(existing.command_values()),
             },
         )
 
@@ -495,17 +488,14 @@ class CubleClient:
 
         """
         model = await self.model(appliance_id)
-        status = await self._cloud_status(appliance_id)
-        try:
-            commands = encode_supply_settings(
-                settings=settings,
-                brands=await self._cloud_supplies(),
-                model=model,
-                properties=status.status,
-            )
-        except ValueError as e:
-            msg = f"cannot read the current settings of the appliance: {e}"
-            raise CubleApiError(msg) from e
+        commands = encode_supply_settings(
+            settings,
+            brands=await self._cloud_supplies(),
+            model=model,
+            status=_decode_status(
+                await self._cloud_properties(appliance_id), model=model
+            ),
+        )
         await self._control(
             appliance_id, model=model, cmd_type=_WRITE, commands=commands
         )
@@ -554,22 +544,22 @@ class CubleClient:
             raise CubleApiError(msg)
         return result
 
-    async def _cloud_status(self, appliance_id: str) -> CloudStatus:
-        return await self._get(
+    async def _cloud_properties(self, appliance_id: str) -> list[CloudProperty]:
+        status = await self._get(
             "device/status",
             response_type=CloudStatus,
             headers={"X-ApplianceId": appliance_id},
         )
+        return status.status
 
     async def _course_infos(
         self, appliance_id: str, *, model: ApplianceModel
     ) -> list[CloudCourseInfo]:
         if appliance_id not in self._courses:
-            appliance = await self._cloud_appliance(appliance_id)
             codes = [
                 option.value
                 for spec in model.properties
-                if spec.id == COURSE
+                if spec.id == epc.COURSE
                 for option in spec.options
             ]
             # laundry/command は状態を変えず、問い合わせた値ごとのコースの情報を返す。
@@ -577,10 +567,13 @@ class CubleClient:
                 "POST",
                 _API_URL + "laundry/command",
                 json={
-                    "product_number": appliance.product_code,
-                    "com_id": appliance.com_id,
+                    "product_number": model.product_number,
+                    "com_id": model.model_number,
                     "cmds": [
-                        {"id": COURSE, "params": [{"value": code} for code in codes]}
+                        {
+                            "id": epc.COURSE,
+                            "params": [{"value": code} for code in codes],
+                        }
                     ],
                 },
             )
@@ -588,7 +581,7 @@ class CubleClient:
             self._courses[appliance_id] = [
                 param
                 for info in infos.cmd_infos
-                if info.id == COURSE
+                if info.id == epc.COURSE
                 for param in info.params
             ]
         return self._courses[appliance_id]
@@ -603,9 +596,8 @@ class CubleClient:
         raise CubleSettingError(msg)
 
     async def _my_home_course_info(
-        self, appliance_id: str, *, code: str
+        self, appliance_id: str, *, model: ApplianceModel, code: str
     ) -> CloudCourseInfo:
-        model = await self.model(appliance_id)
         info = await self._course_info(appliance_id, model=model, code=code)
         if not info.related_cmd_id:
             msg = f"course {code} is not a my-home course"
@@ -616,6 +608,7 @@ class CubleClient:
         self,
         appliance_id: str,
         *,
+        model: ApplianceModel,
         operation: StartOperation,
         course: CloudCourseInfo,
     ) -> dict[str, str] | None:
@@ -632,24 +625,21 @@ class CubleClient:
             existing = await self._customer_course(
                 appliance_id, course=course, course_id=operation.my_home_course_id
             )
-            return {cmd.id: cmd.params[0].value for cmd in existing.cmds if cmd.params}
+            return existing.command_values()
         if operation.my_home_settings is not None:
-            view = await self._custom_view(
-                appliance_id, course=course, view_id=_REGISTER_VIEW
-            )
+            view = await self._custom_view(model, course=course, view_id=_REGISTER_VIEW)
             return encode_my_home_settings(view, settings=operation.my_home_settings)
         return None
 
     async def _custom_view(
-        self, appliance_id: str, *, course: CloudCourseInfo, view_id: str
+        self, model: ApplianceModel, *, course: CloudCourseInfo, view_id: str
     ) -> CloudCustomView:
-        appliance = await self._cloud_appliance(appliance_id)
         return await self._get(
             "custom/view",
             response_type=CloudCustomView,
             params={
                 "wash_dry_course_code": course.wash_dry_course_code,
-                "com_id": appliance.com_id,
+                "com_id": model.model_number,
                 "view_id": view_id,
                 "command_param_value": course.value,
             },
@@ -800,6 +790,16 @@ def _appliance(appliance: CloudAppliance) -> Appliance:
             cloud_reservation=setting.cloud_reservation_supported,
         ),
     )
+
+
+def _decode_status(
+    properties: list[CloudProperty], *, model: ApplianceModel
+) -> ApplianceStatus:
+    try:
+        return decode_status(properties=properties, model=model)
+    except ValueError as e:
+        msg = f"cannot decode the status of the appliance: {e}"
+        raise CubleApiError(msg) from e
 
 
 def _link_url(payload: dict[str, object] | None) -> str | None:

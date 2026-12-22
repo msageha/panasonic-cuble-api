@@ -1,5 +1,6 @@
 """Panasonic のクラウドとの間でやりとりするデータと、それを解読した結果。"""
 
+from collections.abc import Iterable
 from datetime import date, datetime
 from enum import StrEnum
 from typing import Annotated, Literal, Self
@@ -11,6 +12,8 @@ from pydantic import (
     StringConstraints,
     model_validator,
 )
+
+from cuble.errors import CubleSettingError
 
 
 class Tokens(BaseModel):
@@ -42,6 +45,10 @@ type Epc = Annotated[str, StringConstraints(to_upper=True, pattern=r"^[0-9A-Fa-f
 # 値は、機種の仕様では意味の決まっていない property の項目で空になる。
 type Hex = Annotated[
     str, StringConstraints(to_upper=True, pattern=r"^([0-9A-Fa-f]{2})*$")
+]
+# 機器に書く値。空の値は書けないので、Hex と違い 1 byte 以上にする。
+type WritableHex = Annotated[
+    str, StringConstraints(to_upper=True, pattern=r"^([0-9A-Fa-f]{2})+$")
 ]
 
 
@@ -193,13 +200,22 @@ class CloudCustomerCourse(BaseModel):
     modify_date: str | None = Field(default=None, description="更新日時")
     cmds: list[CloudProperty] = Field(description="運転の細かい設定")
 
+    def command_values(self) -> dict[str, str]:
+        """運転の細かい設定を、機器に書く property の番号と値にする。"""
+        # 空の値は書けないので、値の無い設定として除く。
+        return {
+            cmd.id: cmd.params[0].value
+            for cmd in self.cmds
+            if cmd.params and cmd.params[0].value
+        }
+
 
 class CloudCustomerCourses(BaseModel):
     courses: list[CloudCustomerCourse] = Field(description="登録したわが家流コース")
 
 
 class CloudViewParam(BaseModel):
-    value: Hex = Field(description="選べる値")
+    value: WritableHex = Field(description="選べる値")
     name: str = Field(default="", description="値の表示名")
     cmd: CloudProperty | None = Field(
         default=None, description="この値と合わせて書く property の値"
@@ -351,6 +367,18 @@ class ApplianceModel(BaseModel):
     protocol: str = Field(description="機器との通信の方式")
     properties: list[PropertySpec] = Field(description="機種が扱う property。番号の順")
 
+    def check_writable(self, ids: Iterable[str]) -> None:
+        """
+        Raises:
+            CubleSettingError: 機種がクラウドから書けない property を含むとき。
+
+        """
+        writable = {spec.id for spec in self.properties if spec.writable}
+        unwritable = sorted(set(ids) - writable)
+        if unwritable:
+            msg = f"the appliance model does not accept writing {', '.join(unwritable)}"
+            raise CubleSettingError(msg)
+
 
 class PropertyValue(BaseModel):
     """機器が返した property の値。"""
@@ -466,6 +494,13 @@ class ApplianceStatus(BaseModel):
         description="機器が返したすべての property。番号の順"
     )
 
+    def property_value(self, id_: str) -> str | None:
+        """機器が返した property の値。空の値は機器に書き戻せないので、返していないものとして None にする。"""
+        for prop in self.properties:
+            if prop.id == id_:
+                return prop.value or None
+        return None
+
 
 class SupplyBrand(BaseModel):
     """自動投入に設定できる洗剤・柔軟剤の銘柄。"""
@@ -561,12 +596,6 @@ class InputLevel(StrEnum):
     LESS = "less"
     NORMAL = "normal"
     MORE = "more"
-
-
-# 機器に書く値。空の値は書けないので、Hex と違い 1 byte 以上にする。
-type WritableHex = Annotated[
-    str, StringConstraints(to_upper=True, pattern=r"^([0-9A-Fa-f]{2})+$")
-]
 
 
 class CommandValue(BaseModel):

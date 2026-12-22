@@ -93,15 +93,18 @@ def encode_my_home_settings(
                 msg = f"setting {controller.item_id} cannot be used with the other settings"
                 raise CubleSettingError(msg)
             continue
-        if controller.item_id in chosen:
-            allowed = [
-                {v.id: v.value for v in choice.values}
-                for choice in _choices(dialogs, dialog_id=condition.dialog_id)
-            ]
-            if chosen[controller.item_id] not in allowed:
+        values = effective.get(controller.item_id, {})
+        # 選べる値はほかの項目の値で変わるので、指定を省いた項目の既定の値も、今の組み合わせで選べるかを確かめる。
+        if values and values not in [
+            {v.id: v.value for v in choice.values}
+            for choice in _choices(dialogs, dialog_id=condition.dialog_id)
+        ]:
+            if controller.item_id in chosen:
                 msg = f"the values of setting {controller.item_id} are not among its choices"
-                raise CubleSettingError(msg)
-        commands.update(effective.get(controller.item_id, {}))
+            else:
+                msg = f"the default of setting {controller.item_id} cannot be used with the other settings; specify setting {controller.item_id}"
+            raise CubleSettingError(msg)
+        commands.update(values)
     for rule in view.validations:
         # 公式アプリと同じく、組み合わせのうち設定に含む property がすべて拒む値なら拒む。
         if all(
@@ -212,8 +215,9 @@ def _accepted(prop: CloudProperty) -> set[str]:
 
 
 def _values(props: list[CloudProperty]) -> list[CommandValue]:
+    # 空の値は書けないので、値の無い設定として除く。
     return [
         CommandValue(id=prop.id, value=prop.params[0].value)
         for prop in props
-        if prop.params
+        if prop.params and prop.params[0].value
     ]
