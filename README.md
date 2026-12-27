@@ -201,7 +201,9 @@ scrape のたびに、アカウントの洗濯機の一覧と各洗濯機の状�
 
 ## License
 
-[MIT](LICENSE)
+Copyright (C) 2026 Mizuki Sango (msageha)
+
+[AGPL-3.0-only](LICENSE) で公開しています。配布するときや、改変版をネットワーク越しに使わせるときは、著作権表示 (Web UI の下部の表示を含む) を残し、その相手にソースコードを同じライセンスで提供する必要があります。
 
 ## タスク
 

@@ -15,5 +15,10 @@ import "@/styles/global.css";
   </head>
   <body class="min-h-dvh bg-slate-100 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100">
     <slot />
+    {/* 改変版の UI にも権利の表示を求める AGPL-3.0 の 5 条 d は、元の UI が 0 条の項目 (著作権・無保証・再配布の条件・全文の場所) を表示しているときだけ働く。 */}
+    <footer class="mx-auto max-w-5xl pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(1.5rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] text-slate-600 text-sm sm:pr-[max(1.5rem,env(safe-area-inset-right))] sm:pl-[max(1.5rem,env(safe-area-inset-left))] dark:text-slate-300">
+      <p>© 2026 Mizuki Sango (msageha) · <a class="underline" href="https://github.com/msageha/panasonic-cuble-api">ソースコード</a></p>
+      <p>無保証です。<a class="underline" href="https://github.com/msageha/panasonic-cuble-api/blob/main/LICENSE">AGPL-3.0</a> の条件で再配布できます。</p>
+    </footer>
   </body>
 </html>
