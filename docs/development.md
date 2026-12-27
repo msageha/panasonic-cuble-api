@@ -93,32 +93,32 @@ shell が無いので、`docker exec <container> sh` で入れず、shell を前
 
 ツールの版は `mise.toml` と `mise.lock` で、Python の依存 (ruff・ty・import-linter を含む) の版は `api/uv.lock` で、web の依存の版は `web/pnpm-lock.yaml` で固定しています。CI も同じ版を使います。
 
-| ツール                                                         | 用途                                                                                |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| uv                                                             | Python 本体 (`api/.python-version`) と依存の管理                                    |
-| ruff / ty / import-linter                                      | lint と整形 / 型検査 / 層の依存の検査 (`mise run lint`)                             |
-| Node.js / pnpm                                                 | web UI のビルドと依存の管理                                                         |
-| astro check / [Biome](https://biomejs.dev/)                    | web UI の型検査 / lint と整形 (`mise run lint-web`)                                 |
-| [prek](https://github.com/j178/prek)                           | git hooks の実行 (`.pre-commit-config.yaml`)                                        |
-| [dprint](https://dprint.dev/)                                  | json / yaml / markdown / toml / Dockerfile の整形                                   |
-| [jactionlint](https://github.com/jdx/jactionlint) + shellcheck | workflow の検査                                                                     |
-| [zizmor](https://docs.zizmor.sh/)                              | workflow と `.pre-commit-config.yaml` のセキュリティ監査                            |
-| [hadolint](https://github.com/hadolint/hadolint)               | Dockerfile の検査                                                                   |
-| [typos](https://github.com/crate-ci/typos)                     | 英単語の typo 検査 (綴りは米国英語)                                                 |
-| [gitleaks](https://github.com/gitleaks/gitleaks)               | secret の検出                                                                       |
-| [commitlint](https://commitlint.js.org/)                       | commit message の Conventional Commits の検査 (hook と CI の `pr-title / pr-title`) |
+| ツール                                                 | 用途                                                                                |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| uv                                                     | Python 本体 (`api/.python-version`) と依存の管理                                    |
+| ruff / ty / import-linter                              | lint と整形 / 型検査 / 層の依存の検査 (`mise run lint`)                             |
+| Node.js / pnpm                                         | web UI のビルドと依存の管理                                                         |
+| astro check / [Biome](https://biomejs.dev/)            | web UI の型検査 / lint と整形 (`mise run lint-web`)                                 |
+| [prek](https://github.com/j178/prek)                   | git hooks の実行 (`.pre-commit-config.yaml`)                                        |
+| [dprint](https://dprint.dev/)                          | json / yaml / markdown / toml / Dockerfile の整形                                   |
+| [arbitre](https://github.com/jdx/arbitre) + shellcheck | workflow の検査                                                                     |
+| [zizmor](https://docs.zizmor.sh/)                      | workflow と `.pre-commit-config.yaml` のセキュリティ監査                            |
+| [hadolint](https://github.com/hadolint/hadolint)       | Dockerfile の検査                                                                   |
+| [typos](https://github.com/crate-ci/typos)             | 英単語の typo 検査 (綴りは米国英語)                                                 |
+| [gitleaks](https://github.com/gitleaks/gitleaks)       | secret の検出                                                                       |
+| [commitlint](https://commitlint.js.org/)               | commit message の Conventional Commits の検査 (hook と CI の `pr-title / pr-title`) |
 
 ### 検査の除外
 
 lint の指摘は原因を直します。直せない誤検知だけを、理由を添えて次の場所で除外します。
 
-| ツール              | 除外の書き方                                                                      |
-| ------------------- | --------------------------------------------------------------------------------- |
-| ruff / ty           | 規則名付きの `# noqa: <code>`・`# ty: ignore[<rule>]`                             |
-| Biome               | `web/biome.jsonc` で規則を外す (理由をコメントに書く)                             |
-| hadolint            | `.hadolint.yaml` の `ignored` (Dockerfile 内の `# hadolint ignore=` は拒否される) |
-| typos               | `typos.toml`                                                                      |
-| jactionlint・zizmor | 理由を添えた ignore コメントか `.github/jactionlint.yaml`                         |
+| ツール          | 除外の書き方                                                                      |
+| --------------- | --------------------------------------------------------------------------------- |
+| ruff / ty       | 規則名付きの `# noqa: <code>`・`# ty: ignore[<rule>]`                             |
+| Biome           | `web/biome.jsonc` で規則を外す (理由をコメントに書く)                             |
+| hadolint        | `.hadolint.yaml` の `ignored` (Dockerfile 内の `# hadolint ignore=` は拒否される) |
+| typos           | `typos.toml`                                                                      |
+| arbitre・zizmor | 理由を添えた ignore コメントか `.github/arbitre.yaml`                             |
 
 Dockerfile に `LABEL` を足すときは、`.hadolint.yaml` の `label-schema` にも足します (schema に無い label は拒否される)。
 
@@ -134,11 +134,11 @@ Dockerfile に `LABEL` を足すときは、`.hadolint.yaml` の `label-schema` 
 
 commit 時の hook がファイルを書き換えると commit は失敗します。差分を確かめて stage し直し、commit し直します。CI では git hooks を登録しません。
 
-hook の zizmor と jactionlint は offline の検査だけを行い、online の検査 (impostor-commit など) は CI の `prek` job が token を渡して行います。ローカルで CI と同じ範囲を監査するには次を実行します。
+hook の zizmor と arbitre は offline の検査だけを行い、online の検査 (impostor-commit など) は CI の `prek` job が token を渡して行います。ローカルで CI と同じ範囲を監査するには次を実行します。
 
 ```sh
 ZIZMOR_GITHUB_TOKEN=$(gh auth token) mise exec zizmor -- zizmor --persona auditor --strict-collection .
-GITHUB_TOKEN=$(gh auth token) mise exec jactionlint shellcheck -- jactionlint --strict-exit --online=strict
+GITHUB_TOKEN=$(gh auth token) mise exec arbitre shellcheck -- arbitre --strict-exit --online=strict
 ```
 
 ### その他の決まり
@@ -190,7 +190,7 @@ Panasonic のアカウントのメールアドレス `CUBLE_USER_ID` とパス�
 
 `.github/workflows/ci.yaml` と `pr-title.yaml` は pull request で次の job を並列に実行します。job の `name` が required status check の名前になり、[msageha/.github](https://github.com/msageha/.github) の reusable workflow を呼ぶ job は `<呼び出し側の job の name> / <本体の job の name>` になります。
 
-- `prek`: `mise run pre-commit` で全ファイルに commit 時の hook (commit message と `no-commit-to-branch` を除く) を実行し、zizmor と jactionlint を online の検査込みで実行します。`lint` hook は `uv run --locked` で動くため、`api/uv.lock` と `api/pyproject.toml` の不整合もここで失敗します。
+- `prek`: `mise run pre-commit` で全ファイルに commit 時の hook (commit message と `no-commit-to-branch` を除く) を実行し、zizmor と arbitre を online の検査込みで実行します。`lint` hook は `uv run --locked` で動くため、`api/uv.lock` と `api/pyproject.toml` の不整合もここで失敗します。
 - `gitleaks / gitleaks`: コミット履歴全体のシークレットスキャン (`reusable-gitleaks.yaml`)。
 - `pr-title / pr-title`: PR タイトルと、squash merge で付く ` (#<番号>)` を足したタイトルを、`.config/commitlint.config.mjs` の規則で検査します (`reusable-pr-title.yaml`)。
 - `image (amd64)` / `image (arm64)`: 各 arch の runner で `mise run check-image` を実行し、Docker イメージを build して read-only・capability なしで、ID とパスワードが無ければ起動に失敗することと、架空の ID とパスワードで起動したときに `/api/health` と web UI (`/static/`) が応答することを確かめます (CI には Panasonic のアカウントを渡さず、これらの endpoint はログインしないため)。
@@ -203,7 +203,7 @@ main への push では実行しません (main は PR 必須で、変更は PR 
 
 ファイルで管理できない設定で、[dope-corp/template の README](https://github.com/dope-corp/template#github-リポジトリ設定) の設定に、このリポジトリの job を足したものです。リポジトリの管理者が最初に一度だけ実行します (ruleset の `POST` は新規作成なので、既存の ruleset を変えるときは GitHub の画面か ruleset の ID を指定した `PUT` で行う)。issue・PR の雛形と `SECURITY.md` は、アカウントの既定 ([msageha/.github](https://github.com/msageha/.github)) を使います。
 
-CI の job を足したり名前を変えたりしたら、ruleset の required status check と `.github/jactionlint.yaml` の `required-checks` を job の名前に追従させます。登録は、その job を足した PR で check が成功したのを見てから、その PR を merge する前に行います (GitHub は、直近 7 日にリポジトリで成功した check を required checks の条件にする)。
+CI の job を足したり名前を変えたりしたら、ruleset の required status check と `.github/arbitre.yaml` の `required-checks` を job の名前に追従させます。登録は、その job を足した PR で check が成功したのを見てから、その PR を merge する前に行います (GitHub は、直近 7 日にリポジトリで成功した check を required checks の条件にする)。
 
 ```sh
 REPO=msageha/panasonic-cuble-api
