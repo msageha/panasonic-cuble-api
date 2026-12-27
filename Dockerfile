@@ -65,7 +65,7 @@ RUN mise exec -- pnpm exec orval --fail-on-warnings \
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS runner
 
 LABEL org.opencontainers.image.source="https://github.com/msageha/panasonic-cuble-api" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="AGPL-3.0-only"
 
 WORKDIR /app
 COPY --from=builder /python /python
