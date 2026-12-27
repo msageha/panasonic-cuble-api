@@ -14,9 +14,9 @@ Python を扱う mise task (`dev`・`lint`・`format`・`clean`) は mise が `a
 - `mise run lint-web` / `mise run format-web`: Web UI の型検査 (astro check)・lint と整形の検査 (biome。info の診断も失敗にする) / 整形。`lint-web` (と `build-web`・`dev-web`) は先に `mise run openapi-client` で API の OpenAPI から API を呼ぶ関数と型 (`web/src/api/generated.ts`。追跡しない) を orval で生成し直すので、API の要求・応答の変更で Web UI が合わなくなると失敗する。
 - `mise run build-web`: Web UI を build して `src/api/static/` (`.gitkeep` 以外は追跡しない) に置く。`mise run dev-web` は `/api` を `mise run dev` の API サーバーへ転送する開発サーバー。
 - テストはまだ無い (`mise run test` の task・pre-push hook・CI の `verify` job も無い)。
-- `mise run pre-commit`: commit 時の hook (dprint・jactionlint・zizmor・hadolint・typos・ruff の整形・lint・gitleaks 等) を全追跡ファイルに実行する (CI の `prek` job と同じ検査。commit-msg の commitlint と、zizmor・jactionlint の online の検査は含まない)。整形の hook はファイルを書き換える。
+- `mise run pre-commit`: commit 時の hook (dprint・arbitre・zizmor・hadolint・typos・ruff の整形・lint・gitleaks 等) を全追跡ファイルに実行する (CI の `prek` job と同じ検査。commit-msg の commitlint と、zizmor・arbitre の online の検査は含まない)。整形の hook はファイルを書き換える。
 - `mise run check-image`: Docker イメージを `panasonic-cuble-api:latest` として build し、read-only・capability なしで、ID とパスワードが無ければ起動時に失敗して終了することと、架空の ID とパスワードで起動したときの `/api/health` と Web UI (HTML と、それが読む JS・CSS と、JS が `"./<name>.js"` で import するファイル) の応答と、HTML が別のサイトのページへの埋め込みを禁じるヘッダ (`frame-ancestors 'none'`) と毎回の検証を求めるヘッダ (`no-cache`)、`_astro/` のファイルが検証なしのキャッシュを許すヘッダ (`immutable`) を返すことを確かめる (CI の `image` job が amd64 / arm64 で同じ task を実行する)。image の build の入力 (`Dockerfile`・`.dockerignore`・`mise.toml`・`mise.lock`・`api/` の依存とソース・`web/`) か、この task を変えたら実行する。Docker を使えない環境では、その変更を含む commit で走った PR の `image` job の結果で確かめ、無ければ未検証と報告する。ランナーは distroless で shell が無いので、中は `docker run --rm --entrypoint python panasonic-cuble-api:latest -c '<code>'` で調べる。
-- zizmor・jactionlint の online の検査 (impostor-commit 等) は CI の `prek` job が token 付きで行い、hook は offline の検査だけを行う。`.github/` を変えたら、`ZIZMOR_GITHUB_TOKEN=$(gh auth token) mise exec zizmor -- zizmor --persona auditor --strict-collection .` と `GITHUB_TOKEN=$(gh auth token) mise exec jactionlint shellcheck -- jactionlint --strict-exit --online=strict` で CI と同じ範囲を確かめる。
+- zizmor・arbitre の online の検査 (impostor-commit 等) は CI の `prek` job が token 付きで行い、hook は offline の検査だけを行う。`.github/` を変えたら、`ZIZMOR_GITHUB_TOKEN=$(gh auth token) mise exec zizmor -- zizmor --persona auditor --strict-collection .` と `GITHUB_TOKEN=$(gh auth token) mise exec arbitre shellcheck -- arbitre --strict-exit --online=strict` で CI と同じ範囲を確かめる。
 - `mise run docs`: `mise.toml` の tasks を変更したあと README のタスク一覧を同期する。
 - git hook: commit 時は整形の hook と lint が走る (対象のファイルが変わったときだけ)。main を checkout しているときの commit は `no-commit-to-branch` hook が止める。commit 時の hook がファイルを書き換えると、その commit は失敗する。書き換えた差分を見直し、stage し直してから commit し直す。
 
@@ -28,7 +28,7 @@ Python を扱う mise task (`dev`・`lint`・`format`・`clean`) は mise が `a
   - python: 該当行に規則名付きの `# noqa: <code>`・`# ty: ignore[<rule>]` (`# type: ignore` は無効)。
   - hadolint: `.hadolint.yaml` の `ignored` (Dockerfile 内の `# hadolint ignore=` は無効)。Dockerfile の `LABEL` を足すときは `.hadolint.yaml` の `label-schema` にも足す。
   - typos: `typos.toml`。
-  - jactionlint・zizmor: 指摘は workflow を直して解消し、直せない誤検知だけを理由を添えた ignore コメントか `.github/jactionlint.yaml` で除外する。
+  - arbitre・zizmor: 指摘は workflow を直して解消し、直せない誤検知だけを理由を添えた ignore コメントか `.github/arbitre.yaml` で除外する。
 - `src/` の下は `api` (FastAPI 層)・`metrics` (Prometheus のメトリクスの定義と、Prometheus から読む洗濯の記録)・`cuble` (Panasonic のクラウドとの通信を扱うクライアント)・`main.py` をトップレベルの名前で import する (`src.` は付けない)。層の依存は `pyproject.toml` の `[tool.importlinter]` が検査する。`api` → `metrics` → `cuble` の向きにだけ依存し、`api`・`metrics`・`cuble` は `main` を import しない。fastapi・starlette は `api` (と検査の外の `main`) だけが直接 import できる。
 - `.gitignore` はホワイトリスト方式。新しいファイルを追跡するときは対応する `!` の行を追記する。
 - ツールは `mise.toml` に exact version で pin し、変更したら `mise lock` で `mise.lock` を追従させる。`Dockerfile` は node・pnpm・uv を `mise.lock` から入れるので、版は `mise.toml` だけで決まる。Python の依存は `pyproject.toml` と `uv.lock` で固定し、`uv run --locked` で実行する。Python 本体の minor は `.python-version` で固定し、Renovate の対象外。
