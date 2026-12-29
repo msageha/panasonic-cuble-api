@@ -32,7 +32,8 @@ api/
     api/         FastAPI 層
       routes.py    endpoint
       web.py       web UI のビルド結果 (static/) の配信
-    main.py      FastAPI アプリとセキュリティヘッダの middleware
+      settings.py  環境変数 (ALLOWED_HOSTS)
+    main.py      FastAPI アプリと、Host の検査・セキュリティヘッダの middleware
 web/             web UI (Astro + React + Tailwind CSS)。静的ファイルにビルドする
   src/
     api/           API の呼び出し。呼ぶ関数と型は API の OpenAPI から生成し (generated.ts)、fetcher.ts で送る
@@ -194,7 +195,7 @@ Panasonic のアカウントのメールアドレス `CUBLE_USER_ID` とパス�
 - `actions-lint / zizmor`・`actions-lint / arbitre`: zizmor と arbitre を online の検査込みで実行します (`reusable-actions-lint.yaml`)。
 - `gitleaks / gitleaks`: コミット履歴全体のシークレットスキャン (`reusable-gitleaks.yaml`)。
 - `pr-title / pr-title`: PR タイトルと、squash merge で付く ` (#<番号>)` を足したタイトルを、`.config/commitlint.config.mjs` の規則で検査します (`reusable-pr-title.yaml`)。
-- `image (amd64)` / `image (arm64)`: 各 arch の runner で `mise run check-image` を実行し、Docker イメージを build して read-only・capability なしで、ID とパスワードが無ければ起動に失敗することと、架空の ID とパスワードで起動したときに `/api/health` と web UI (`/static/`) が応答することを確かめます (CI には Panasonic のアカウントを渡さず、これらの endpoint はログインしないため)。
+- `image (amd64)` / `image (arm64)`: 各 arch の runner で `mise run check-image` を実行し、Docker イメージを build して read-only・capability なしで、ID とパスワードが無ければ起動に失敗することと、架空の ID とパスワードで起動したときに `/api/health` と web UI (`/static/`) が応答することと、知らないホスト名の要求を断ることを確かめます (CI には Panasonic のアカウントを渡さず、これらの endpoint はログインしないため)。
 
 main への push では実行しません (main は PR 必須で、変更は PR の CI で検証してから merge されます)。workflow の外部依存 (`uses:`) は commit SHA で固定し、バージョンをコメントで併記します。CI が使う mise 本体の版は、各 job の `jdx/mise-action` の `version` (と reusable workflow の `mise-version`) で固定し、直前の `# renovate: depName=jdx/mise` を目印に Renovate が更新します。mise は `mise.toml` の `[tool_config] locked = true` により、`mise.lock` に無い版を入れません。
 

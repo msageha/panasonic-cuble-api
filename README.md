@@ -185,6 +185,7 @@ scrape のたびに、アカウントの洗濯機の一覧と各洗濯機の状�
 ## 注意
 
 - 認証はありません。Docker で起動したこのサーバーは、LAN 内の誰でも呼び出せ、洗濯機の状態と、アプリで登録した購入情報・届いたお知らせを読み、運転を始め・予約し、わが家流コースと洗剤・柔軟剤の自動投入の設定を変えられます。本体で遠隔操作を許可している間は、洗濯機が LAN 内からの要求で動き出すことを前提に置き場所と運用を決めてください。LAN の外に公開するときは、認証を持つ reverse proxy を手前に置き、このサーバーの port には proxy からしか届かないようにしてください。web UI は `/static/` と `/api/` をホストの直下に置く前提なので、proxy ではパスを前置せずに公開してください。
+- ホスト名が IP アドレス・`localhost`・`ALLOWED_HOSTS` のどれでもない URL への要求は 400 で断ります。DNS rebinding (攻撃者のドメインをこのサーバーの IP アドレスに向け、LAN 内のブラウザで開いた攻撃者のページから、このサーバーを同じ origin として操作する攻撃) を防ぐためです。名前 (`cuble.local` や、ほかのコンテナから見たコンテナ名等) で接続するなら、その名前を環境変数 `ALLOWED_HOSTS` に `,` 区切りで書きます (port と scheme は付けない)。`mise run dev`・`mise run run-image` は、起動した環境の `ALLOWED_HOSTS` をそのまま渡します。reverse proxy を置くときは、`Host` をブラウザが送ったまま転送し (nginx なら `proxy_set_header Host $http_host;`)、その公開名を書いてください。
 
 ## 開発
 
@@ -232,7 +233,7 @@ web UI をビルドし、API が /static/ で配信する api/src/api/static に
 
 - **Usage:** `check-image`
 
-Docker イメージを build し、read-only・capability なしで、ID とパスワードが無ければ起動に失敗することと、/api/health と web UI が応答することを確かめる (CI の image job と同じ)。Panasonic のクラウドには接続しない
+Docker イメージを build し、read-only・capability なしで、ID とパスワードが無ければ起動に失敗することと、/api/health と web UI が応答することと、知らないホスト名の要求を断ることを確かめる (CI の image job と同じ)。Panasonic のクラウドには接続しない
 
 ## `clean`
 
@@ -314,6 +315,6 @@ API の OpenAPI から、web UI が API を呼ぶ関数と型 (web/src/api/gener
 
 - **Usage:** `run-image`
 
-Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する。環境変数 PROMETHEUS_URL を設定していれば渡す
+Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する。環境変数 PROMETHEUS_URL・ALLOWED_HOSTS を設定していれば渡す
 <!-- /mise-tasks -->
 <!-- dprint-ignore-end -->

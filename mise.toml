@@ -138,19 +138,19 @@ description = "Docker イメージ panasonic-cuble-api:latest を build する"
 run = "docker build -t panasonic-cuble-api:latest ."
 
 [tasks.run-image]
-description = "Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する。環境変数 PROMETHEUS_URL を設定していれば渡す"
+description = "Docker イメージを build し、root filesystem を read-only にして capability をすべて外した状態で port 8000 で起動する。環境変数 PROMETHEUS_URL・ALLOWED_HOSTS を設定していれば渡す"
 depends = ["build-image"]
 # サーバーが Panasonic のアカウントにログインするので、fnox.toml の ID とパスワードを環境変数で渡す。
 # -e に値を書かず、fnox exec が設定した環境変数から渡す (値をコマンドラインに載せない)。
-# -e NAME (値なし) は設定されている変数だけを渡すので、未設定の PROMETHEUS_URL は渡らず、記録を出さない。
+# -e NAME (値なし) は設定されている変数だけを渡すので、未設定の PROMETHEUS_URL・ALLOWED_HOSTS は渡らない。
 run = """
 fnox exec -- docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges -p 8000:8000 \\
-  -e CUBLE_USER_ID -e CUBLE_PASSWORD -e PROMETHEUS_URL \\
+  -e CUBLE_USER_ID -e CUBLE_PASSWORD -e PROMETHEUS_URL -e ALLOWED_HOSTS \\
   panasonic-cuble-api:latest
 """
 
 [tasks.check-image]
-description = "Docker イメージを build し、read-only・capability なしで、ID とパスワードが無ければ起動に失敗することと、/api/health と web UI が応答することを確かめる (CI の image job と同じ)。Panasonic のクラウドには接続しない"
+description = "Docker イメージを build し、read-only・capability なしで、ID とパスワードが無ければ起動に失敗することと、/api/health と web UI が応答することと、知らないホスト名の要求を断ることを確かめる (CI の image job と同じ)。Panasonic のクラウドには接続しない"
 depends = ["build-image"]
 # host 側の port は空きを Docker に選ばせ、開発サーバーと衝突させない。
 run = """
@@ -181,6 +181,12 @@ base="http://$(docker port "$container" 8000/tcp)"
 if ! status=$(curl -sS -o /dev/null -w '%{http_code}' --noproxy 127.0.0.1 --max-time 5 --retry 10 --retry-all-errors --retry-delay 1 "$base/api/health") \\
   || [ "$status" != 200 ]; then
   echo "GET /api/health failed (status: $status)" >&2
+  exit 1
+fi
+# DNS rebinding を防ぐため、知らないホスト名の要求は断る
+status=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Host: rebinding.example' --noproxy 127.0.0.1 --max-time 5 "$base/api/health")
+if [ "$status" != 400 ]; then
+  echo "GET /api/health with an unknown Host was not rejected (status: $status)" >&2
   exit 1
 fi
 # web UI: / が /static/ へ redirect し、各ページの HTML と、それが読む JavaScript・CSS と、JavaScript が import するファイルがすべて取れるか
