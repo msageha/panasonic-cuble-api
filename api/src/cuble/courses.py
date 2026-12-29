@@ -24,7 +24,6 @@ _OPERATION = "00B2"
 # 機種の仕様は 00B2 に一時停止 (42) も挙げるが、洗濯機は運転中に遠隔からの一時停止を受け付けず
 # (クラウドが L3E11-018-1302 で拒む)、公式アプリも送らないので、開始 (41) だけを書く。
 _START = "41"
-_RESERVATION_OFF = "42"
 # わが家流のコースのサブモード。お好みは本体に登録した設定を、わが家流オリジナルは同じ要求で書く設定を使う。
 # わが家流オリジナルは、クラウドに登録するわが家流コースの基のコース (コースの値に続ける) にも使う。
 _PREFERENCE = "01"
@@ -159,7 +158,7 @@ def encode_cancel_reservation(status: ApplianceStatus) -> dict[str, str]:
 
     """
     _require_state(status, expected=OperationState.RESERVED)
-    return {epc.RESERVATION: _RESERVATION_OFF}
+    return {epc.RESERVATION: epc.RESERVATION_OFF}
 
 
 def encode_reschedule(

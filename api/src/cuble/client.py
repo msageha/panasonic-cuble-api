@@ -80,7 +80,7 @@ _API_URL = "https://app.wad.apws.panasonic.com/laundry/v5/"
 # device/control の cmd_type。
 _WRITE = "02"
 _READ = "03"
-# 状態を返すときに、銘柄の一覧を待つ秒数の上限。状態を読んだ後に待つので、route が要求を打ち切る期限より十分に短くする。
+# 状態を返すときに、銘柄の一覧を待つ秒数の上限。一覧が応答しなくても、状態を返すのをこれより遅らせない。
 _SUPPLY_CATALOG_DEADLINE_SECONDS = 5.0
 # わが家流コースの登録の api_type と、検査に使う画面の定義の view_id (公式アプリと同じ値)。
 _REGISTER = 1
@@ -169,29 +169,13 @@ class CubleClient:
         model = self._models.get(appliance_id)
         if model is None:
             model = await self.model(appliance_id)
-        if live:
-            result = await self._control(
-                appliance_id,
-                model=model,
-                cmd_type=_READ,
-                commands={spec.id: None for spec in model.properties if spec.readable},
-            )
-            properties = [
-                CloudReadProperty(id=cmd.id, params=cmd.params or [])
-                for cmd in result.cmds
-            ]
-        else:
-            properties = await self._cloud_properties(appliance_id)
-        # 銘柄の一覧は、銘柄を商品名にするのに使うだけなので、読めなければ本体の表示のまま状態を返す。
-        try:
-            async with asyncio.timeout(_SUPPLY_CATALOG_DEADLINE_SECONDS):
-                brands = await self._supply_catalog()
-        except (CubleError, TimeoutError) as e:
-            _logger.warning(
-                "cannot read the supply brands; returning the brands as the appliance shows them: %r",
-                e,
-            )
-            brands = CloudSupplies(detergent=[], softener=[])
+        # 一覧を待つ時間を状態の読み取りに足すと、route の期限を超えて、読めた状態を返せないことがあるので、並べて読む。
+        properties, brands = await asyncio.gather(
+            self._live_properties(appliance_id, model=model)
+            if live
+            else self._cloud_properties(appliance_id),
+            self._supply_catalog(),
+        )
         return decode_status(properties=properties, model=model, brands=brands)
 
     async def notices(self, appliance_id: str, *, offset: int, limit: int) -> Notices:
@@ -581,6 +565,17 @@ class CubleClient:
         )
         return status.status
 
+    async def _live_properties(
+        self, appliance_id: str, *, model: ApplianceModel
+    ) -> list[CloudReadProperty]:
+        result = await self._control(
+            appliance_id,
+            model=model,
+            cmd_type=_READ,
+            commands={spec.id: None for spec in model.properties if spec.readable},
+        )
+        return result.cmds
+
     async def _course_infos(
         self, appliance_id: str, *, model: ApplianceModel
     ) -> list[CloudCourseInfo]:
@@ -726,7 +721,18 @@ class CubleClient:
         return self._supplies
 
     async def _supply_catalog(self) -> CloudSupplies:
-        return self._supplies or await self._cloud_supplies()
+        """状態の銘柄を商品名にする一覧。銘柄の表示にしか使わないので、読めなければ、失敗させずに空の一覧を返す。"""
+        if self._supplies is not None:
+            return self._supplies
+        try:
+            async with asyncio.timeout(_SUPPLY_CATALOG_DEADLINE_SECONDS):
+                return await self._cloud_supplies()
+        except (CubleError, TimeoutError) as e:
+            _logger.warning(
+                "cannot read the supply brands; returning the brands as the appliance shows them: %r",
+                e,
+            )
+            return CloudSupplies(detergent=[], softener=[])
 
     async def _cloud_appliances(self) -> CloudAppliances:
         return await self._get("user/devices", response_type=CloudAppliances)

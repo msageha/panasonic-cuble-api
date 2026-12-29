@@ -21,9 +21,10 @@ class Tokens(BaseModel):
     """ログインか refresh で得た token。"""
 
     access_token: str = Field(description="クラウドの API に送る access token")
-    refresh_token: str = Field(
-        description="access token を取り直すための refresh token"
+    refresh_token: str | None = Field(
+        description="access token を取り直すための refresh token。Auth0 に拒否された後は null"
     )
+    obtained_at: float = Field(description="token を得た時刻 (time.monotonic の秒)")
     expires_at: AwareDatetime = Field(description="access token の失効時刻")
 
 
@@ -103,15 +104,17 @@ class CloudProperty(BaseModel):
 
 
 class CloudReading(BaseModel):
-    # 機器の値はクラウドがそのまま渡すので、形式の違う値が 1 つあっても、ほかの property を読めるよう受け取る。
+    # 機器の値はクラウドがそのまま渡すので、形式の違う値や値の無い property が 1 つあっても、ほかの property を読めるよう受け取る。
     value: Annotated[str, StringConstraints(to_upper=True)] | None = Field(
-        description="機器が返した値 (16 進の文字列)"
+        default=None, description="機器が返した値 (16 進の文字列)"
     )
 
 
 class CloudReadProperty(BaseModel):
     id: Epc = Field(description="property の番号")
-    params: list[CloudReading] = Field(description="機器が返した値")
+    params: list[CloudReading] | None = Field(
+        default=None, description="機器が返した値。書き込みの応答では null"
+    )
 
 
 class CloudStatus(BaseModel):
@@ -164,17 +167,10 @@ class CloudSupplies(BaseModel):
     softener: list[CloudSupply] = Field(description="柔軟剤の銘柄")
 
 
-class CloudControlCommand(BaseModel):
-    id: Epc = Field(description="property の番号")
-    params: list[CloudReading] | None = Field(
-        default=None, description="読み取りでは値。書き込みの応答では null"
-    )
-
-
 class CloudControlResult(BaseModel):
     cmd_result: bool = Field(description="機器が要求を受け付けた")
     status_code: str | None = Field(default=None, description="クラウドの処理の結果")
-    cmds: list[CloudControlCommand] = Field(description="要求した property ごとの結果")
+    cmds: list[CloudReadProperty] = Field(description="要求した property ごとの結果")
 
 
 class CloudControlResults(BaseModel):
@@ -424,7 +420,7 @@ class OperationState(StrEnum):
     - finished: 運転が終わった (ふんわりキープ中を含む)
     - reserved: 予約して、運転の開始を待っている
     - waiting: 運転の前で、予約していない
-    - unknown: 工程の値が無いか、公式アプリの知らない値
+    - unknown: 工程の値が無いか、公式アプリの知らない値。運転の前で、予約の有無を読めないときを含む
     """
 
     OFF = "off"
@@ -525,7 +521,7 @@ class ApplianceStatus(BaseModel):
     detergent: SupplyStatus = Field(description="洗剤の自動投入")
     softener: SupplyStatus = Field(description="柔軟剤の自動投入")
     properties: list[PropertyValue] = Field(
-        description="機器が返したすべての property。番号の順"
+        description="機器が値を返したすべての property。番号の順"
     )
 
     def property_value(self, id_: str) -> str | None:

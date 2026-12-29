@@ -67,7 +67,7 @@ _REFRESH_RETRY_SECONDS = 60.0
 _REJECTED_TOKEN_MIN_AGE_SECONDS = 300.0
 # Auth0 のエラーコード (invalid_user_password 等) の形。応答の値は API の応答とログに載るので、この形のものだけを出す。
 _ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")
-# 期限の直前に使うと、API に届くまでに失効しうるので、この余裕を残して更新する。
+# 期限が切れる前に更新を終えるよう、この余裕を残して始める。
 _REFRESH_MARGIN = timedelta(minutes=5)
 
 
@@ -337,6 +337,7 @@ def _tokens(response: TokenResponse, *, refresh_token: str) -> Tokens:
     return Tokens(
         access_token=response.access_token,
         refresh_token=response.refresh_token or refresh_token,
+        obtained_at=time.monotonic(),
         expires_at=datetime.now(UTC) + timedelta(seconds=response.expires_in),
     )
 
@@ -350,13 +351,11 @@ class Authenticator:
         self._http = http
         self._user_id = user_id
         self._password = password
-        # ログインするまでと、refresh token が拒否された後は None。
+        # ログインするまでは None。
         self._tokens: Tokens | None = None
         # Auth0 がログインを拒否した理由。失敗が続くと Auth0 がアカウントをブロックするので、
         # 一度拒否されたら、再起動 (ID・パスワードを直した後) まで Auth0 に要求を送らずに同じ失敗を返す。
         self._login_rejection: str | None = None
-        # 今の token を得た時刻 (time.monotonic)。
-        self._tokens_obtained_at = 0.0
         # 一時的な理由でログインか refresh に失敗した後、次に試してよい時刻 (time.monotonic)。
         self._retry_at = 0.0
         self._login_retry_interval = _LOGIN_RETRY_INITIAL_SECONDS
@@ -368,8 +367,8 @@ class Authenticator:
         """
         有効な access token を返す。
 
-        token が無ければログインし、期限が近ければ refresh token で更新し、それが拒否されたらログインし直す。
-        更新が一時的な理由で失敗した後、次に試すまでの間は、今の token を期限まで返す。
+        token が無いか期限が切れていれば、ログインか refresh token での更新を待つ。期限が近いだけなら、更新を始めて、
+        終わるのを待たずに今の token を返す。refresh token が拒否されたら、更新の中でログインし直す。
 
         Raises:
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき (以後は再起動まで同じ失敗を返す)。
@@ -378,15 +377,18 @@ class Authenticator:
             CubleApiError: Auth0 と通信できないか、応答を解釈できないとき。
 
         """
-        margin = _REFRESH_MARGIN if self._retry_wait() <= 0 else timedelta()
-        if (
-            self._tokens is not None
-            and datetime.now(UTC) < self._tokens.expires_at - margin
-        ):
-            return self._tokens.access_token
-        if self._update is None:
+        tokens = self._tokens
+        now = datetime.now(UTC)
+        if tokens is not None and now < tokens.expires_at - _REFRESH_MARGIN:
+            return tokens.access_token
+        retry_wait = self._retry_at - time.monotonic()
+        if self._update is None and retry_wait <= 0:
             self._update = asyncio.create_task(self._update_tokens())
             self._update.add_done_callback(self._report_update_failure)
+        if tokens is not None and now < tokens.expires_at:
+            return tokens.access_token
+        if self._update is None:
+            raise CubleAuthDeferredError(retry_after_seconds=math.ceil(retry_wait))
         # 更新は Auth0 への要求の timeout だけで区切り、呼び出し元の cancel (要求の期限等) が及ばないよう shield する。
         # Auth0 が refresh token を差し替えた後に止めると新しい token を失い、ログインの途中で止めると失敗として
         # 記録されないので、次の要求が間隔を空けずにログインを試し直す。
@@ -404,41 +406,40 @@ class Authenticator:
         """
         if self._tokens is None or self._tokens.access_token != access_token:
             return True
-        age = time.monotonic() - self._tokens_obtained_at
+        age = time.monotonic() - self._tokens.obtained_at
         if age < _REJECTED_TOKEN_MIN_AGE_SECONDS:
             return False
         self._tokens = self._tokens.model_copy(update={"expires_at": datetime.now(UTC)})
         return True
 
-    def _retry_wait(self) -> float:
-        """ログインか refresh を次に試してよくなるまでの秒数。すぐに試してよければ 0 以下。"""
-        return self._retry_at - time.monotonic()
-
     async def _update_tokens(self) -> str:
         try:
-            wait = self._retry_wait()
-            if wait > 0:
-                raise CubleAuthDeferredError(retry_after_seconds=math.ceil(wait))
-            if self._tokens is not None:
-                self._tokens = await self._refresh(self._tokens)
-            if self._tokens is None:
-                self._tokens = await self._log_in()
-            self._tokens_obtained_at = time.monotonic()
-            return self._tokens.access_token
+            tokens = None
+            if self._tokens is not None and self._tokens.refresh_token is not None:
+                tokens = await self._refresh(self._tokens.refresh_token)
+                if tokens is None:
+                    # access token は期限まで使えるので、ログインが終わるまで残す。
+                    self._tokens = self._tokens.model_copy(
+                        update={"refresh_token": None}
+                    )
+            if tokens is None:
+                tokens = await self._log_in()
+            self._tokens = tokens
+            return tokens.access_token
         finally:
             # 終わった更新を、この後に来た要求に待たせない (その要求は、更新が残した状態から判断する)。
             self._update = None
 
     def _report_update_failure(self, task: asyncio.Task[str]) -> None:
-        # 待っていた呼び出し元がみな cancel された後の失敗は、ほかに受け取る者がいない。CubleError は、_log_in と _refresh が
-        # 記録して後の要求に反映するので、取り出すだけにする。
+        # 期限が近いだけのときの更新と、待っていた呼び出し元がみな cancel された更新の失敗は、ほかに受け取る者がいない。
+        # CubleError は、_log_in と _refresh が記録して後の要求に反映するので、取り出すだけにする。
         if task.cancelled():
             return
         error = task.exception()
         if error is not None and not isinstance(error, CubleError):
             _logger.error("access token update failed unexpectedly", exc_info=error)
 
-    async def _refresh(self, tokens: Tokens) -> Tokens | None:
+    async def _refresh(self, refresh_token: str) -> Tokens | None:
         """refresh token で token を更新する。Auth0 が refresh token を拒否したら None を返す。"""
         try:
             response = await _request_token(
@@ -446,7 +447,7 @@ class Authenticator:
                 form={
                     "grant_type": "refresh_token",
                     "client_id": _CLIENT_ID,
-                    "refresh_token": tokens.refresh_token,
+                    "refresh_token": refresh_token,
                 },
             )
         except CubleAuthError:
@@ -461,7 +462,7 @@ class Authenticator:
                 e,
             )
             raise
-        return _tokens(response, refresh_token=tokens.refresh_token)
+        return _tokens(response, refresh_token=refresh_token)
 
     async def _log_in(self) -> Tokens:
         if self._login_rejection is not None:

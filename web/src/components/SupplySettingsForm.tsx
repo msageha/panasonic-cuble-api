@@ -105,8 +105,10 @@ function SupplyFields({
         }}
         value={choice.brandId}
       >
-        {supply.brand_id === null && (
-          <option value={KEEP}>今の銘柄のまま ({supply.brand ?? "未設定"})</option>
+        {!brands.some((candidate) => candidate.id === supply.brand_id) && (
+          <option value={KEEP}>
+            今の銘柄のまま{supply.brand === null ? "" : ` (${supply.brand})`}
+          </option>
         )}
         {brands.map((candidate) => (
           <option key={candidate.id} value={candidate.id}>

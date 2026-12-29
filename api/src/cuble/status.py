@@ -61,6 +61,13 @@ _STAGE_STATES = {
     "EF": OperationState.FINISHED,
 }
 _WAITING_STAGE = "61"
+# 工程が 61 のときの、0090 (予約) の値ごとの運転の状態。空は機器が予約の値を示していないことを表し、予約していないとみなす。
+# null とほかの値では予約の有無が分からない。待機中とすると、予約した洗濯機に新しい運転を始めさせうるので、UNKNOWN にする。
+_RESERVATION_STATES: dict[str | None, OperationState] = {
+    epc.RESERVATION_ON: OperationState.RESERVED,
+    epc.RESERVATION_OFF: OperationState.WAITING,
+    "": OperationState.WAITING,
+}
 # 00D0 (コース) の値の範囲ごとの種類。公式アプリのコースの一覧が、種類ごとにこの範囲の値を使う。
 _COURSE_KINDS = (
     (range(0x21, 0x50), CourseKind.WASHING_AND_DRYING),
@@ -150,11 +157,13 @@ def decode_status(
 
     """
     specs = {spec.id: spec for spec in model.properties}
-    returned = {
-        prop.id: prop.params[0].value
+    # params が空の property は、機器が返していないものとして扱う。
+    readings = {
+        prop.id: None if prop.params is None else prop.params[0].value
         for prop in properties
-        if prop.params and prop.params[0].value is not None
+        if prop.params != []
     }
+    returned = {id_: value for id_, value in readings.items() if value is not None}
 
     def label(id_: str) -> str | None:
         if id_ not in returned or id_ not in specs:
@@ -174,14 +183,7 @@ def decode_status(
         for id_ in sorted(returned)
     ]
     values = {prop.id: prop.value for prop in property_values if prop.is_hex()}
-    state = _state(values)
-    if (
-        state == OperationState.WAITING
-        and returned.get(epc.RESERVATION, "") != ""
-        and epc.RESERVATION not in values
-    ):
-        # 予約の有無を読めないのに待機中とすると、予約した洗濯機に新しい運転を始めさせうる。
-        state = OperationState.UNKNOWN
+    state = _state(readings)
     reserved = values.get(epc.RESERVATION) == epc.RESERVATION_ON
     # 機器は運転していないときも最後のコース・工程・進行・残り時間を返し続けるので、今の状態と食い違う値は要約に入れない
     # (電源が切れているのに「乾燥中」と読ませない)。元の値は properties に残る。
@@ -232,17 +234,18 @@ def decode_status(
     )
 
 
-def _state(values: dict[str, str]) -> OperationState:
-    stage = values.get(_STAGE)
-    if values.get(_OPERATING_STATE) == "31":
+def _state(readings: dict[str, str | None]) -> OperationState:
+    stage = readings.get(_STAGE)
+    if readings.get(_OPERATING_STATE) == "31":
         return OperationState.OFF
-    if values.get(_ACTION_MODE) == "02":
+    if readings.get(_ACTION_MODE) == "02":
         return OperationState.UNAVAILABLE
-    if values.get(_ERROR_OCCURRED) == "41":
+    if readings.get(_ERROR_OCCURRED) == "41":
         return OperationState.ERROR
     if stage == _WAITING_STAGE:
-        reserved = values.get(epc.RESERVATION) == epc.RESERVATION_ON
-        return OperationState.RESERVED if reserved else OperationState.WAITING
+        return _RESERVATION_STATES.get(
+            readings.get(epc.RESERVATION, ""), OperationState.UNKNOWN
+        )
     return _STAGE_STATES.get(stage or "", OperationState.UNKNOWN)
 
 
