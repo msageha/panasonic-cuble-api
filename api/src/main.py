@@ -1,3 +1,4 @@
+import ipaddress
 import logging
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -9,6 +10,7 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from api import WebFiles, router
+from api.settings import get_settings as get_api_settings
 from cuble.auth import Authenticator
 from cuble.client import CubleClient
 from cuble.errors import (
@@ -42,6 +44,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     logging.basicConfig(handlers=[handler])
     settings = get_settings()
     prometheus_url = get_metrics_settings().prometheus_url
+    # 要求の検査で使う設定の誤りも、最初の要求ではなく起動時に出す。
+    get_api_settings()
     async with httpx.AsyncClient() as http:
         # 起動時にはログインせず、token が最初に要る要求でログインする。起動のたびにログインすると、
         # 失敗する ID・パスワードのまま起動し直させる運用 (restart policy・--reload) で失敗が重なり、
@@ -155,6 +159,40 @@ async def prometheus_unreachable(
 @app.exception_handler(PrometheusError)
 async def prometheus_failed(_request: Request, exc: PrometheusError) -> JSONResponse:
     return JSONResponse({"detail": str(exc)}, status_code=status.HTTP_502_BAD_GATEWAY)
+
+
+def _is_allowed_host_name(name: str) -> bool:
+    if name == "localhost" or name in get_api_settings().allowed_hosts:
+        return True
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
+
+
+@app.middleware("http")
+async def reject_unknown_hosts(  # noqa: PLR0917 - Starlette が位置引数で呼ぶ
+    request: Request, call_next: Callable[[Request], Awaitable[Response]]
+) -> Response:
+    # DNS rebinding (攻撃者のドメインをこのサーバーの IP アドレスに向ける) では、攻撃者のページがこのサーバーと同じ origin に
+    # なり、CORS も JSON の本文の要求も効かずに洗濯機を操作できる。このとき Host は攻撃者のドメインになるので、知らない名前を拒む。
+    # IP アドレスで開いたページの origin は攻撃者が作れないので、設定なしで受け付ける。
+    # Host が無い・複数ある・不正な要求も拒む (RFC 9112 3.2)。このとき request.url は、server の IP アドレスか先頭の Host だけで
+    # 組み立てられ、Host と一致しない。
+    hosts = request.headers.getlist("host")
+    if hosts != [request.url.netloc] or not _is_allowed_host_name(
+        request.url.hostname or ""
+    ):
+        # reverse proxy が Host を書き換えると、ブラウザで開いた URL の名前と違うので、届いた値を示す。
+        return JSONResponse(
+            {
+                "detail": f"Host {', '.join(hosts)!r} is not allowed: if a reverse proxy rewrote it, make the proxy forward the original Host; "
+                "otherwise add the host name without the port to ALLOWED_HOSTS"
+            },
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    return await call_next(request)
 
 
 @app.middleware("http")
