@@ -168,6 +168,13 @@ class _Span(NamedTuple):
     ended_at: datetime | None
 
 
+def _course_changed(course: _Course, *, previous: _Course) -> bool:
+    # 運転の途中でコースの値だけを読めない sample があっても運転を分けないよう、値の無いコースは別のコースとみなさない。
+    if course.code is None or previous.code is None:
+        return False
+    return course.code != previous.code
+
+
 def _spans(samples: Iterable[_Sample]) -> list[_Span]:
     """時刻の順の sample を、運転中の sample の連なりに分ける。古い順。"""
     spans: list[_Span] = []
@@ -175,11 +182,16 @@ def _spans(samples: Iterable[_Sample]) -> list[_Span]:
     for sample in samples:
         if current is not None:
             gap = sample.at - current.last_at >= _MAX_GAP
-            if gap or sample.course != current.course:
+            if (
+                gap
+                or sample.course is None
+                or _course_changed(sample.course, previous=current.course)
+            ):
                 spans.append(current._replace(ended_at=None if gap else sample.at))
                 current = None
             else:
-                current = current._replace(last_at=sample.at)
+                known = sample.course if current.course.code is None else current.course
+                current = current._replace(course=known, last_at=sample.at)
         if current is None and sample.course is not None:
             current = _Span(sample.course, sample.at, sample.at, None)
     if current is not None:

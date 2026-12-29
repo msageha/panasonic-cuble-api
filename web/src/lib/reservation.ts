@@ -1,6 +1,7 @@
 import { formatDayClock, timeAfter } from "@/lib/terms";
 
-const MS_PER_DAY = 86_400_000;
+const MS_PER_MINUTE = 60_000;
+const MINUTES_PER_DAY = 1440;
 /** 予約の終了時刻は、この分の単位に切り上げた時刻から選べる (API と同じ規則)。 */
 const RESERVATION_STEP_MINUTES = 10;
 
@@ -31,8 +32,11 @@ export function checkFinish(
   if (at === null || at < limit) {
     return { finishAt: null, error: `${formatDayClock(limit)} 以降の時刻を選んでください。` };
   }
-  if (at.getTime() - now.getTime() >= MS_PER_DAY) {
-    return { finishAt: null, error: "24 時間以内の時刻を選んでください。" };
+  // API と同じく、秒を落とした時刻どうしの差で比べる。
+  const minutes =
+    Math.floor(at.getTime() / MS_PER_MINUTE) - Math.floor(now.getTime() / MS_PER_MINUTE);
+  if (minutes >= MINUTES_PER_DAY) {
+    return { finishAt: null, error: "今から 24 時間後より前の時刻を選んでください。" };
   }
   return { finishAt: at.toISOString(), error: null };
 }

@@ -14,6 +14,7 @@ from cuble.models import (
     ApplianceStatus,
     CloudModel,
     CloudProperty,
+    CloudReadProperty,
     CloudSupplies,
     CloudSupply,
     CourseKind,
@@ -60,6 +61,13 @@ _STAGE_STATES = {
     "EF": OperationState.FINISHED,
 }
 _WAITING_STAGE = "61"
+# 工程が 61 のときの、0090 (予約) の値ごとの運転の状態。空は機器が予約の値を示していないことを表し、予約していないとみなす。
+# null とほかの値では予約の有無が分からない。待機中とすると、予約した洗濯機に新しい運転を始めさせうるので、UNKNOWN にする。
+_RESERVATION_STATES: dict[str | None, OperationState] = {
+    epc.RESERVATION_ON: OperationState.RESERVED,
+    epc.RESERVATION_OFF: OperationState.WAITING,
+    "": OperationState.WAITING,
+}
 # 00D0 (コース) の値の範囲ごとの種類。公式アプリのコースの一覧が、種類ごとにこの範囲の値を使う。
 _COURSE_KINDS = (
     (range(0x21, 0x50), CourseKind.WASHING_AND_DRYING),
@@ -71,7 +79,7 @@ _ERROR_KINDS = {1: "U", 2: "H", 3: "F"}
 # 時間の property で、機器が値を示していないことを表す値。
 _NO_TIME = "FFFF"
 # 自動投入の量の property で、未設定を表す値 (機種の仕様の「未設定」)。
-_NO_AMOUNT = "00"
+_NO_AMOUNT = b"\x00"
 
 
 class _SupplyIds(NamedTuple):
@@ -137,40 +145,53 @@ def _options(spec: CloudProperty | None) -> list[PropertyOption]:
 
 
 def decode_status(
-    *, properties: list[CloudProperty], model: ApplianceModel, brands: CloudSupplies
+    *, properties: list[CloudReadProperty], model: ApplianceModel, brands: CloudSupplies
 ) -> ApplianceStatus:
     """
-    機器が返した property の値を、状態の要約にする。
+    機器が返した property の値を、状態の要約にする。解読できない値の項目は None にする。
 
     Args:
         properties: 機器が返した property の値。
         model: 機器の機種の仕様。
         brands: 自動投入の銘柄の一覧。機器に設定した銘柄を商品名にする。
 
-    Raises:
-        ValueError: 値が解読できないとき。
-
     """
     specs = {spec.id: spec for spec in model.properties}
-    returned = {prop.id: prop.params[0].value for prop in properties if prop.params}
-    # 空の値は時間やコースとして解読できないので、要約では値が無いものとして読み、properties にだけ残す。
-    values = {id_: value for id_, value in returned.items() if value}
+    # params が空の property は、機器が返していないものとして扱う。
+    readings = {
+        prop.id: None if prop.params is None else prop.params[0].value
+        for prop in properties
+        if prop.params != []
+    }
+    returned = {id_: value for id_, value in readings.items() if value is not None}
 
     def label(id_: str) -> str | None:
-        if id_ not in values or id_ not in specs:
+        if id_ not in returned or id_ not in specs:
             return None
         for option in specs[id_].options:
-            if option.value == values[id_]:
+            if option.value == returned[id_]:
                 return option.label
         return None
 
-    state = _state(values)
+    property_values = [
+        PropertyValue(
+            id=id_,
+            name=specs[id_].name if id_ in specs else None,
+            value=returned[id_],
+            label=label(id_),
+        )
+        for id_ in sorted(returned)
+    ]
+    values = {prop.id: prop.value for prop in property_values if prop.is_hex()}
+    state = _state(readings)
     reserved = values.get(epc.RESERVATION) == epc.RESERVATION_ON
     # 機器は運転していないときも最後のコース・工程・進行・残り時間を返し続けるので、今の状態と食い違う値は要約に入れない
     # (電源が切れているのに「乾燥中」と読ませない)。元の値は properties に残る。
     powered = state not in {OperationState.OFF, OperationState.UNAVAILABLE}
     operating = state in {OperationState.RUNNING, OperationState.PAUSED}
-    course = values.get(epc.COURSE) if powered else None
+    course = values.get(epc.COURSE)
+    if not powered or _bytes(course, length=1) is None:
+        course = None
 
     def minutes_while_operating(id_: str) -> int | None:
         return _minutes(values.get(id_)) if operating else None
@@ -209,29 +230,22 @@ def decode_status(
             ids=_SOFTENER_IDS,
             mode=label(_SOFTENER_IDS.mode),
         ),
-        properties=[
-            PropertyValue(
-                id=id_,
-                name=specs[id_].name if id_ in specs else None,
-                value=returned[id_],
-                label=label(id_),
-            )
-            for id_ in sorted(returned)
-        ],
+        properties=property_values,
     )
 
 
-def _state(values: dict[str, str]) -> OperationState:
-    stage = values.get(_STAGE)
-    if values.get(_OPERATING_STATE) == "31":
+def _state(readings: dict[str, str | None]) -> OperationState:
+    stage = readings.get(_STAGE)
+    if readings.get(_OPERATING_STATE) == "31":
         return OperationState.OFF
-    if values.get(_ACTION_MODE) == "02":
+    if readings.get(_ACTION_MODE) == "02":
         return OperationState.UNAVAILABLE
-    if values.get(_ERROR_OCCURRED) == "41":
+    if readings.get(_ERROR_OCCURRED) == "41":
         return OperationState.ERROR
     if stage == _WAITING_STAGE:
-        reserved = values.get(epc.RESERVATION) == epc.RESERVATION_ON
-        return OperationState.RESERVED if reserved else OperationState.WAITING
+        return _RESERVATION_STATES.get(
+            readings.get(epc.RESERVATION, ""), OperationState.UNKNOWN
+        )
     return _STAGE_STATES.get(stage or "", OperationState.UNKNOWN)
 
 
@@ -245,12 +259,18 @@ def _course_kind(value: str | None) -> CourseKind | None:
     return None
 
 
+def _bytes(value: str | None, *, length: int) -> bytes | None:
+    """16 進の値を byte 列にする。値が無いか、長さが length でなければ None にする。"""
+    data = bytes.fromhex(value or "")
+    return data if len(data) == length else None
+
+
 def _minutes(value: str | None) -> int | None:
     """時間の property (時・分を 1 byte ずつ並べた 16 進 4 桁) を分にする。"""
-    if value is None or value == _NO_TIME:
+    data = _bytes(value, length=2)
+    if data is None or value == _NO_TIME:
         return None
-    hours, minutes = bytes.fromhex(value)
-    return hours * 60 + minutes
+    return data[0] * 60 + data[1]
 
 
 def _flag(value: str | None, *, on: str, off: str) -> bool | None:
@@ -262,10 +282,10 @@ def _flag(value: str | None, *, on: str, off: str) -> bool | None:
 
 
 def _error_code(values: dict[str, str]) -> str | None:
-    code = values.get(_ERROR_CODE)
+    code = _bytes(values.get(_ERROR_CODE), length=2)
     if values.get(_ERROR_OCCURRED) != "41" or code is None:
         return None
-    kind, number = bytes.fromhex(code)
+    kind, number = code
     if kind not in _ERROR_KINDS:
         return None
     return f"{_ERROR_KINDS[kind]}{number:02d}"
@@ -288,7 +308,7 @@ def _supply_status(
             listed = brand
             break
     text = _text(value)
-    amount = values.get(ids.amount)
+    amount = _bytes(values.get(ids.amount), length=1)
     brand_name = None
     if listed is not None:
         brand_name = listed.display_name()
@@ -298,22 +318,25 @@ def _supply_status(
         mode=mode,
         brand=brand_name,
         brand_id=None if listed is None else listed.id,
-        amount_ml=None if amount is None or amount == _NO_AMOUNT else int(amount, 16),
+        amount_ml=None if amount is None or amount == _NO_AMOUNT else amount[0],
         tank_low=_flag(values.get(ids.tank), on="01", off="00"),
     )
 
 
 def _rinse_times(adjustment: str | None) -> int | None:
     """調整機能設定 (0150、3 byte) から、自動投入を使うときのすすぎの回数を読む。"""
-    if adjustment is None:
+    data = _bytes(adjustment, length=3)
+    if data is None:
         return None
-    _, _, flags = bytes.fromhex(adjustment)
-    return 1 if flags & epc.ONE_RINSE else 2
+    return 1 if data[2] & epc.ONE_RINSE else 2
 
 
 def _text(value: str | None) -> str | None:
     """銘柄の property (UTF-16BE の文字列を NUL で埋めたもの) を文字列にする。"""
     if value is None:
         return None
-    text = bytes.fromhex(value).decode("utf-16-be").rstrip("\0")
+    try:
+        text = bytes.fromhex(value).decode("utf-16-be").rstrip("\0")
+    except UnicodeDecodeError:
+        return None
     return text or None

@@ -40,7 +40,7 @@ _CLOUD_ERRORS: dict[int | str, dict[str, Any]] = {
         "description": "Panasonic のクラウドか Auth0 とつながらないか、エラーを返したか、応答を解釈できない"
     },
     503: {
-        "description": "ログインが一時的な理由で失敗した後、次に試すまでの間 (`Retry-After` の秒数の後に試し直せる)"
+        "description": "ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間 (`Retry-After` の秒数の後に試し直せる)"
     },
     504: {"description": "Panasonic のクラウドか Auth0 が期限までに応答しない"},
 }
@@ -69,7 +69,7 @@ _OPERATION_ERRORS: dict[int | str, dict[str, Any]] = {
         "description": "機器の今の状態がその操作を受け付けない (本体で遠隔操作を許可していない・運転の前の待機中でない・予約中でない等)"
     },
     422: {
-        "description": "本文の形が誤っているか、コースが無い・アプリから始められない・予約できない、わが家流の設定が受け付けられない、終了時刻が早すぎる・24 時間より先、機種がその property を書けない"
+        "description": "本文の形が誤っているか、コースが無い・アプリから始められない・予約できない、わが家流の設定が受け付けられない、終了時刻が早すぎる・24 時間以上先、機種がその property を書けない"
     },
 }
 _MY_HOME_ERRORS: dict[int | str, dict[str, Any]] = {

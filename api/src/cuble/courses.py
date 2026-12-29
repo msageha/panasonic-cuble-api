@@ -24,7 +24,6 @@ _OPERATION = "00B2"
 # 機種の仕様は 00B2 に一時停止 (42) も挙げるが、洗濯機は運転中に遠隔からの一時停止を受け付けず
 # (クラウドが L3E11-018-1302 で拒む)、公式アプリも送らないので、開始 (41) だけを書く。
 _START = "41"
-_RESERVATION_OFF = "42"
 # わが家流のコースのサブモード。お好みは本体に登録した設定を、わが家流オリジナルは同じ要求で書く設定を使う。
 # わが家流オリジナルは、クラウドに登録するわが家流コースの基のコース (コースの値に続ける) にも使う。
 _PREFERENCE = "01"
@@ -46,7 +45,7 @@ _INPUT_LEVELS = {
     InputLevel.LESS: "03",
 }
 _RESERVATION_STEP_MINUTES = 10
-# 終了までの時間は時・分を 1 byte ずつで書き、公式アプリは 24 時間以内の時刻だけを選ばせる。
+# 終了までの時間は時・分を 1 byte ずつで書き、公式アプリは 24 時間後より前の時刻だけを選ばせる。
 _MAX_RESERVATION = timedelta(hours=24)
 
 
@@ -96,7 +95,7 @@ def encode_start(
 
     Raises:
         CubleStateError: 運転の前の待機中でないか、本体で遠隔操作を許可していないとき。
-        CubleSettingError: アプリから始められないコースか、予約できないコースを予約したか、終了時刻が早すぎる・24 時間より先のとき。
+        CubleSettingError: アプリから始められないコースか、予約できないコースを予約したか、終了時刻が早すぎる・24 時間以上先のとき。
         CubleApiError: 投入の指定を省いたのに、機器が投入モードの値を返していないとき。
 
     """
@@ -159,7 +158,7 @@ def encode_cancel_reservation(status: ApplianceStatus) -> dict[str, str]:
 
     """
     _require_state(status, expected=OperationState.RESERVED)
-    return {epc.RESERVATION: _RESERVATION_OFF}
+    return {epc.RESERVATION: epc.RESERVATION_OFF}
 
 
 def encode_reschedule(
@@ -180,7 +179,7 @@ def encode_reschedule(
 
     Raises:
         CubleStateError: 予約中でないか、本体で遠隔操作を許可していないとき。
-        CubleSettingError: 終了時刻が早すぎる・24 時間より先のとき。
+        CubleSettingError: 終了時刻が早すぎる・24 時間以上先のとき。
         CubleApiError: 予約したコースが機種のコースに無いとき。
 
     """
@@ -223,14 +222,14 @@ def _time_to_finish(finish_at: datetime, *, lead_minutes: int, now: datetime) ->
     if finish_at < earliest:
         msg = f"the finish time must be at or after {earliest.isoformat()}"
         raise CubleSettingError(msg)
-    if finish_at - now >= _MAX_RESERVATION:
-        msg = "the finish time must be within 24 hours"
-        raise CubleSettingError(msg)
     # 秒を落とした時刻どうしの差を分で数える (公式アプリと同じ)。
-    minutes = (
-        finish_at.replace(second=0, microsecond=0)
-        - now.replace(second=0, microsecond=0)
-    ) // timedelta(minutes=1)
+    remaining = finish_at.replace(second=0, microsecond=0) - now.replace(
+        second=0, microsecond=0
+    )
+    if remaining >= _MAX_RESERVATION:
+        msg = "the finish time must be less than 24 hours away"
+        raise CubleSettingError(msg)
+    minutes = remaining // timedelta(minutes=1)
     return f"{minutes // 60:02X}{minutes % 60:02X}"
 
 

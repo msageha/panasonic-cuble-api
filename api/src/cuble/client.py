@@ -5,6 +5,7 @@ Panasonic のクラウド (公式アプリ「スマホで洗濯」の API) を�
 """
 
 import asyncio
+import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import overload
@@ -26,6 +27,7 @@ from cuble.courses import (
 from cuble.errors import (
     CubleApiError,
     CubleApplianceNotFoundError,
+    CubleError,
     CubleMyHomeCourseNotFoundError,
     CubleSettingError,
     CubleTimeoutError,
@@ -46,7 +48,7 @@ from cuble.models import (
     CloudCustomView,
     CloudModels,
     CloudNotices,
-    CloudProperty,
+    CloudReadProperty,
     CloudStatus,
     CloudSupplies,
     Courses,
@@ -72,10 +74,14 @@ from cuble.my_home import (
 from cuble.status import decode_status, describe_model
 from cuble.supplies import describe_supply_brands, encode_supply_settings
 
+_logger = logging.getLogger(__name__)
+
 _API_URL = "https://app.wad.apws.panasonic.com/laundry/v5/"
 # device/control の cmd_type。
 _WRITE = "02"
 _READ = "03"
+# 状態を返すときに、銘柄の一覧を待つ秒数の上限。一覧が応答しなくても、状態を返すのをこれより遅らせない。
+_SUPPLY_CATALOG_DEADLINE_SECONDS = 5.0
 # わが家流コースの登録の api_type と、検査に使う画面の定義の view_id (公式アプリと同じ値)。
 _REGISTER = 1
 _UPDATE = 2
@@ -100,7 +106,7 @@ class CubleClient:
 
         Raises:
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -119,7 +125,7 @@ class CubleClient:
         Raises:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -144,6 +150,8 @@ class CubleClient:
         """
         機器の今の状態を返す。
 
+        銘柄の一覧を読めないときは、銘柄を商品名にせず、機器の表示のまま返す。
+
         Args:
             appliance_id: 機器の ID。
             live: クラウドが持つ状態ではなく、クラウドを通して機器から直接読む。
@@ -151,7 +159,7 @@ class CubleClient:
         Raises:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないか、機器から直接読めないとき。
 
@@ -161,21 +169,14 @@ class CubleClient:
         model = self._models.get(appliance_id)
         if model is None:
             model = await self.model(appliance_id)
-        if live:
-            result = await self._control(
-                appliance_id,
-                model=model,
-                cmd_type=_READ,
-                commands={spec.id: None for spec in model.properties if spec.readable},
-            )
-            properties = [
-                CloudProperty(id=cmd.id, params=cmd.params or []) for cmd in result.cmds
-            ]
-        else:
-            properties = await self._cloud_properties(appliance_id)
-        return _decode_status(
-            properties, model=model, brands=await self._supply_catalog()
+        # 一覧を待つ時間を状態の読み取りに足すと、route の期限を超えて、読めた状態を返せないことがあるので、並べて読む。
+        properties, brands = await asyncio.gather(
+            self._live_properties(appliance_id, model=model)
+            if live
+            else self._cloud_properties(appliance_id),
+            self._supply_catalog(),
         )
+        return decode_status(properties=properties, model=model, brands=brands)
 
     async def notices(self, appliance_id: str, *, offset: int, limit: int) -> Notices:
         """
@@ -184,7 +185,7 @@ class CubleClient:
         Raises:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -222,7 +223,7 @@ class CubleClient:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
             CubleSettingError: お知らせの ID が `.`・`..` のとき。
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、そのお知らせが無いとき。
 
@@ -247,7 +248,7 @@ class CubleClient:
         Raises:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -266,15 +267,15 @@ class CubleClient:
             CubleStateError: 機器の今の状態がその操作を受け付けないとき。
             CubleSettingError: コース・わが家流の設定・終了時刻が受け付けられないか、機種がその property を書けないとき。
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。機器に操作が届いたかは分からない。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないか、機器が操作を受け付けなかったとき。
 
         """
         model = await self.model(appliance_id)
         # 運転の操作の判定は銘柄を使わないので、銘柄の一覧を読まずに解読する (一覧を読めないときも操作できるように)。
-        status = _decode_status(
-            await self._cloud_properties(appliance_id),
+        status = decode_status(
+            properties=await self._cloud_properties(appliance_id),
             model=model,
             brands=CloudSupplies(detergent=[], softener=[]),
         )
@@ -319,7 +320,7 @@ class CubleClient:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
             CubleSettingError: コースが機種に無いか、わが家流のコースでないとき。
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -341,7 +342,7 @@ class CubleClient:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
             CubleSettingError: コースが機種に無いか、わが家流のコースでないとき。
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -370,7 +371,7 @@ class CubleClient:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
             CubleSettingError: コースが機種に無いか、わが家流のコースでないか、設定が受け付けられないとき。
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。登録されたかは分からない。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -407,7 +408,7 @@ class CubleClient:
             CubleMyHomeCourseNotFoundError: そのわが家流コースが登録されていないとき。
             CubleSettingError: コースが機種に無いか、わが家流のコースでないか、設定が受け付けられないとき。
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。変わったかは分からない。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -443,7 +444,7 @@ class CubleClient:
             CubleMyHomeCourseNotFoundError: そのわが家流コースが登録されていないとき。
             CubleSettingError: コースが機種に無いか、わが家流のコースでないとき。
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。削除されたかは分からない。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -474,7 +475,7 @@ class CubleClient:
 
         Raises:
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないとき。
 
@@ -491,7 +492,7 @@ class CubleClient:
             CubleApplianceNotFoundError: アカウントにその機器が無いとき。
             CubleSettingError: 銘柄が一覧に無いか、量を指定できない銘柄に量を指定したか、機種がその設定を書けないとき。
             CubleAuthError: Auth0 が ID とパスワードを拒否したか、CAPTCHA を求めたとき。
-            CubleLoginDeferredError: ログインが一時的な理由で失敗した後、次に試すまでの間。
+            CubleAuthDeferredError: ログインか token の更新が一時的な理由で失敗した後、次に試すまでの間。
             CubleTimeoutError: クラウドか Auth0 が期限までに応答しないとき。機器に設定が届いたかは分からない。
             CubleApiError: クラウドがエラーを返したか、応答を解釈できないか、機器が設定を受け付けなかったとき。
 
@@ -502,8 +503,10 @@ class CubleClient:
             settings,
             brands=brands,
             model=model,
-            status=_decode_status(
-                await self._cloud_properties(appliance_id), model=model, brands=brands
+            status=decode_status(
+                properties=await self._cloud_properties(appliance_id),
+                model=model,
+                brands=brands,
             ),
         )
         await self._control(
@@ -554,13 +557,24 @@ class CubleClient:
             raise CubleApiError(msg)
         return result
 
-    async def _cloud_properties(self, appliance_id: str) -> list[CloudProperty]:
+    async def _cloud_properties(self, appliance_id: str) -> list[CloudReadProperty]:
         status = await self._get(
             "device/status",
             response_type=CloudStatus,
             headers={"X-ApplianceId": appliance_id},
         )
         return status.status
+
+    async def _live_properties(
+        self, appliance_id: str, *, model: ApplianceModel
+    ) -> list[CloudReadProperty]:
+        result = await self._control(
+            appliance_id,
+            model=model,
+            cmd_type=_READ,
+            commands={spec.id: None for spec in model.properties if spec.readable},
+        )
+        return result.cmds
 
     async def _course_infos(
         self, appliance_id: str, *, model: ApplianceModel
@@ -707,7 +721,18 @@ class CubleClient:
         return self._supplies
 
     async def _supply_catalog(self) -> CloudSupplies:
-        return self._supplies or await self._cloud_supplies()
+        """状態の銘柄を商品名にする一覧。銘柄の表示にしか使わないので、読めなければ、失敗させずに空の一覧を返す。"""
+        if self._supplies is not None:
+            return self._supplies
+        try:
+            async with asyncio.timeout(_SUPPLY_CATALOG_DEADLINE_SECONDS):
+                return await self._cloud_supplies()
+        except (CubleError, TimeoutError) as e:
+            _logger.warning(
+                "cannot read the supply brands; returning the brands as the appliance shows them: %r",
+                e,
+            )
+            return CloudSupplies(detergent=[], softener=[])
 
     async def _cloud_appliances(self) -> CloudAppliances:
         return await self._get("user/devices", response_type=CloudAppliances)
@@ -747,10 +772,13 @@ class CubleClient:
         response = await self._send(request, token=token)
         # クラウドは使えない access token を 401 で拒否する。期限の前に使えなくなった token を期限まで
         # 使い続けないよう、取り直して 1 回だけ送り直す。401 の要求は処理されていないので、POST も送り直せる。
-        if response.status_code == httpx.codes.UNAUTHORIZED:
-            self._auth.discard(token)
+        if response.status_code == httpx.codes.UNAUTHORIZED and self._auth.discard(
+            token
+        ):
             token = await self._auth.access_token()
             response = await self._send(request, token=token)
+            if response.status_code == httpx.codes.UNAUTHORIZED:
+                _logger.warning("the cloud rejected a newly obtained access token")
         if response.is_error:
             msg = f"{target} returned HTTP {response.status_code}: {response.text}"
             raise CubleApiError(msg)
@@ -806,16 +834,6 @@ def _appliance(appliance: CloudAppliance) -> Appliance:
             cloud_reservation=setting.cloud_reservation_supported,
         ),
     )
-
-
-def _decode_status(
-    properties: list[CloudProperty], *, model: ApplianceModel, brands: CloudSupplies
-) -> ApplianceStatus:
-    try:
-        return decode_status(properties=properties, model=model, brands=brands)
-    except ValueError as e:
-        msg = f"cannot decode the status of the appliance: {e}"
-        raise CubleApiError(msg) from e
 
 
 def _link_url(payload: dict[str, object] | None) -> str | None:

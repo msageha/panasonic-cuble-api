@@ -16,8 +16,8 @@ from cuble.client import CubleClient
 from cuble.errors import (
     CubleApiError,
     CubleApplianceNotFoundError,
+    CubleAuthDeferredError,
     CubleAuthError,
-    CubleLoginDeferredError,
     CubleMyHomeCourseNotFoundError,
     CubleSettingError,
     CubleStateError,
@@ -120,12 +120,10 @@ async def auth_failed(_request: Request, exc: CubleAuthError) -> JSONResponse:
     )
 
 
-@app.exception_handler(CubleLoginDeferredError)
-async def login_deferred(
-    _request: Request, exc: CubleLoginDeferredError
-) -> JSONResponse:
+@app.exception_handler(CubleAuthDeferredError)
+async def auth_deferred(_request: Request, exc: CubleAuthDeferredError) -> JSONResponse:
     return JSONResponse(
-        {"detail": f"cannot log in to the Panasonic cloud for now: {exc}"},
+        {"detail": f"cannot authenticate to the Panasonic cloud for now: {exc}"},
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         headers={"Retry-After": str(exc.retry_after_seconds)},
     )
