@@ -32,12 +32,12 @@ mise install   # ツールと Python・web UI の依存を入れ、git hooks を
 
 値が無いときは、サーバーは起動に失敗して終了します。ログインしてみるまで値の誤りは分からないので、起動の後に `GET /api/appliances` などで確かめてください。
 
-ログインした後は、access token の期限が近づくと refresh token で取り直し、refresh token が失効していればログインし直します。クラウドが期限の前に access token を拒否 (401) したときも同じように取り直し、同じ要求を 1 回だけ送り直します。ログインは、要求が集中しても一度に 1 回だけ行います。ログインの失敗が続くと Auth0 がアカウントをブロックするので、失敗したら次のように試行を抑えます。
+ログインした後は、access token の期限が近づくと refresh token で取り直し、refresh token が失効していればログインし直します。クラウドが期限の前に access token を拒否 (401) したときも同じように取り直し、同じ要求を 1 回だけ送り直します。取り直して 5 分たたない token も拒否されるときは、取り直しても直らないとみて、取り直さずに 502 を返します。更新が一時的な理由で失敗したときは、次に更新を試すまで 1 分空け、その間は今の token を期限まで使い、期限が切れていれば 503 を返します (`Retry-After` に次に試すまでの秒数を入れます)。ログインは、要求が集中しても一度に 1 回だけ行います。ログインの失敗が続くと Auth0 がアカウントをブロックするので、失敗したら次のように試行を抑えます。
 
 - Auth0 がログインを拒否したとき (値が誤っている・パスワードが変わった、CAPTCHA を求めた等): API は 500 を返し、以後はログインを試さずに 500 を返し続けます。値を直してサーバーを起動し直してください。
 - ログインが一時的な理由で失敗したとき (Auth0 につながらない・429 などのエラーを返した・期限までに応答しない): API は 502 か 504 を返します。次にログインを試すまで 1 分空け、その間の要求には Auth0 に送らずに 503 を返し、`Retry-After` に次に試すまでの秒数を入れます。失敗が続くたびに間隔を倍にし、最大 1 時間まで延ばします。
 
-どちらの失敗も、理由をサーバーの標準エラー出力に記録します。503 を返す間の応答には理由が入らないので、ログで確かめてください。
+どの失敗も、理由をサーバーの標準エラー出力に記録します。503 を返す間の応答には理由が入らないので、ログで確かめてください。
 
 ### サーバーの起動
 
@@ -113,7 +113,9 @@ curl -s "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/s
 }
 ```
 
-`state` は `off`・`unavailable`・`error`・`running`・`paused`・`finished`・`reserved`・`waiting`・`unknown` のいずれかです。機器は運転していないときも最後のコース・工程・残り時間を返し続けるので、要約では、電源が切れている・通信できない (`off`・`unavailable`) ときはコースと工程を、運転中 (`running`) でないときは `progress` を、運転中・一時停止中 (`paused`) でないときは残り時間を `null` にします。`properties` には、機器が返した ECHONET Lite 形式の property (番号・名前・16 進の値・値の意味) がすべて入ります。名前と値の意味は、クラウドが返す機種の仕様から引くので、仕様に無い property では `null` です。
+`state` は `off`・`unavailable`・`error`・`running`・`paused`・`finished`・`reserved`・`waiting`・`unknown` のいずれかです。機器は運転していないときも最後のコース・工程・残り時間を返し続けるので、要約では、電源が切れている・通信できない (`off`・`unavailable`) ときはコースと工程を、運転中 (`running`) でないときは `progress` を、運転中・一時停止中 (`paused`) でないときは残り時間を `null` にします。`properties` には、機器が返した ECHONET Lite 形式の property (番号・名前・16 進の値・値の意味) がすべて入ります。名前と値の意味は、クラウドが返す機種の仕様から引くので、仕様に無い property では `null` です。要約は、機器が想定と違う形式の値を返した項目も `null` にするので、元の値は `properties` で確かめます。
+
+`detergent`・`softener` の `brand` は、銘柄の一覧 (`GET /api/supply-brands`) にある銘柄ならその商品名、無ければ本体の表示のままです。クラウドから一覧を読めないときも本体の表示のまま返し、`brand_id` を `null` にします。
 
 ### 運転を始める・予約する
 
@@ -122,7 +124,7 @@ curl -s "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/s
 ```sh
 # コースの code を確かめる
 curl -s "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/courses"
-# おまかせ (洗濯～乾燥) を予約する (終了時刻は 24 時間以内にする)
+# おまかせ (洗濯～乾燥) を予約する (終了時刻は、今から 24 時間後より前にする)
 curl -s -X POST -H 'Content-Type: application/json' \
   -d '{"action": "start", "course_code": "21", "finish_at": "2026-12-23T07:00:00+09:00"}' \
   "http://127.0.0.1:8000/api/appliances/<URL encode した appliance_id>/operation"

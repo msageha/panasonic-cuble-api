@@ -1,5 +1,6 @@
 """Panasonic のクラウドとの間でやりとりするデータと、それを解読した結果。"""
 
+import re
 from collections.abc import Iterable
 from datetime import date, datetime
 from enum import StrEnum
@@ -101,8 +102,20 @@ class CloudProperty(BaseModel):
     params: list[CloudParam] = Field(description="値。機種の仕様では取りうる値の一覧")
 
 
+class CloudReading(BaseModel):
+    # 機器の値はクラウドがそのまま渡すので、形式の違う値が 1 つあっても、ほかの property を読めるよう受け取る。
+    value: Annotated[str, StringConstraints(to_upper=True)] | None = Field(
+        description="機器が返した値 (16 進の文字列)"
+    )
+
+
+class CloudReadProperty(BaseModel):
+    id: Epc = Field(description="property の番号")
+    params: list[CloudReading] = Field(description="機器が返した値")
+
+
 class CloudStatus(BaseModel):
-    status: list[CloudProperty] = Field(description="機器が返した property の値")
+    status: list[CloudReadProperty] = Field(description="機器が返した property の値")
 
 
 class CloudSupportedCommands(BaseModel):
@@ -153,7 +166,7 @@ class CloudSupplies(BaseModel):
 
 class CloudControlCommand(BaseModel):
     id: Epc = Field(description="property の番号")
-    params: list[CloudParam] | None = Field(
+    params: list[CloudReading] | None = Field(
         default=None, description="読み取りでは値。書き込みの応答では null"
     )
 
@@ -394,6 +407,10 @@ class PropertyValue(BaseModel):
         description="値の意味。機種の仕様に意味の決まった値として無ければ null"
     )
 
+    def is_hex(self) -> bool:
+        """値が 1 byte 以上の 16 進の文字列か。そうでない値は、解読も機器への書き戻しもできない。"""
+        return re.fullmatch(r"([0-9A-F]{2})+", self.value) is not None
+
 
 class OperationState(StrEnum):
     """
@@ -440,10 +457,10 @@ class SupplyStatus(BaseModel):
 
     mode: str | None = Field(description="投入の設定 (自動投入なし・標準等)")
     brand: str | None = Field(
-        description="機器に設定した銘柄の名前。`GET /api/supply-brands` の一覧にあればその商品名 (未設定もその一覧の名前)、無ければ機器の表示 (カタカナの読み) を 1 行にしたもの。機器が示していなければ null"
+        description="機器に設定した銘柄の名前。`GET /api/supply-brands` の一覧にあればその商品名 (未設定もその一覧の名前)、無いか一覧を読めなければ機器の表示 (カタカナの読み) を 1 行にしたもの。機器が示していなければ null"
     )
     brand_id: str | None = Field(
-        description="機器に設定した銘柄の、`GET /api/supply-brands` の一覧での ID。一覧に無い銘柄 (本体で選んだ銘柄) では null"
+        description="機器に設定した銘柄の、`GET /api/supply-brands` の一覧での ID。一覧に無い銘柄 (本体で選んだ銘柄) と、一覧を読めないときは null"
     )
     amount_ml: int | None = Field(
         description="1 回の自動投入の量 (ml)。機器が示していなければ null"
@@ -454,7 +471,11 @@ class SupplyStatus(BaseModel):
 
 
 class ApplianceStatus(BaseModel):
-    """洗濯機の今の状態。主な値の要約と、機器が返したすべての property。"""
+    """
+    洗濯機の今の状態。主な値の要約と、機器が返したすべての property。
+
+    要約では、想定した形式でない値を、機器が示していないものとして null にする。元の値は properties に残る。
+    """
 
     state: OperationState = Field(description="運転の状態")
     stage: str | None = Field(
@@ -493,7 +514,7 @@ class ApplianceStatus(BaseModel):
     )
     child_lock: bool | None = Field(description="チャイルドロックがかかっている")
     error_code: str | None = Field(
-        description="異常の番号 (U11・H21 等)。異常が無ければ null"
+        description="異常の番号 (U11・H21 等)。異常が無いか、番号を読めなければ null"
     )
     reservation_start_in_minutes: int | None = Field(
         description="予約した運転が始まるまでの時間 (分)。予約していなければ null"
@@ -508,10 +529,10 @@ class ApplianceStatus(BaseModel):
     )
 
     def property_value(self, id_: str) -> str | None:
-        """機器が返した property の値。空の値は機器に書き戻せないので、返していないものとして None にする。"""
+        """機器が返した property の値。機器に書き戻せない値 (空か 16 進でない値) は、返していないものとして None にする。"""
         for prop in self.properties:
-            if prop.id == id_:
-                return prop.value or None
+            if prop.id == id_ and prop.is_hex():
+                return prop.value
         return None
 
 
@@ -674,7 +695,7 @@ class StartOperation(BaseModel):
     ] = Field(description="コースの値 (`GET .../courses` の code)")
     finish_at: AwareDatetime | None = Field(
         default=None,
-        description="予約する終了時刻 (タイムゾーン付き、24 時間以内)。省くとすぐに始める",
+        description="予約する終了時刻 (タイムゾーン付き、今から 24 時間後より前)。省くとすぐに始める",
     )
     detergent: InputLevel | None = Field(
         default=None,
@@ -718,7 +739,7 @@ class RescheduleOperation(BaseModel):
 
     action: Literal["reschedule"] = Field(description="操作の種類")
     finish_at: AwareDatetime = Field(
-        description="新しい終了時刻 (タイムゾーン付き、24 時間以内)"
+        description="新しい終了時刻 (タイムゾーン付き、今から 24 時間後より前)"
     )
 
 

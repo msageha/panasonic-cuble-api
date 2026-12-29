@@ -46,7 +46,7 @@ _INPUT_LEVELS = {
     InputLevel.LESS: "03",
 }
 _RESERVATION_STEP_MINUTES = 10
-# 終了までの時間は時・分を 1 byte ずつで書き、公式アプリは 24 時間以内の時刻だけを選ばせる。
+# 終了までの時間は時・分を 1 byte ずつで書き、公式アプリは 24 時間後より前の時刻だけを選ばせる。
 _MAX_RESERVATION = timedelta(hours=24)
 
 
@@ -96,7 +96,7 @@ def encode_start(
 
     Raises:
         CubleStateError: 運転の前の待機中でないか、本体で遠隔操作を許可していないとき。
-        CubleSettingError: アプリから始められないコースか、予約できないコースを予約したか、終了時刻が早すぎる・24 時間より先のとき。
+        CubleSettingError: アプリから始められないコースか、予約できないコースを予約したか、終了時刻が早すぎる・24 時間以上先のとき。
         CubleApiError: 投入の指定を省いたのに、機器が投入モードの値を返していないとき。
 
     """
@@ -180,7 +180,7 @@ def encode_reschedule(
 
     Raises:
         CubleStateError: 予約中でないか、本体で遠隔操作を許可していないとき。
-        CubleSettingError: 終了時刻が早すぎる・24 時間より先のとき。
+        CubleSettingError: 終了時刻が早すぎる・24 時間以上先のとき。
         CubleApiError: 予約したコースが機種のコースに無いとき。
 
     """
@@ -223,14 +223,14 @@ def _time_to_finish(finish_at: datetime, *, lead_minutes: int, now: datetime) ->
     if finish_at < earliest:
         msg = f"the finish time must be at or after {earliest.isoformat()}"
         raise CubleSettingError(msg)
-    if finish_at - now >= _MAX_RESERVATION:
-        msg = "the finish time must be within 24 hours"
-        raise CubleSettingError(msg)
     # 秒を落とした時刻どうしの差を分で数える (公式アプリと同じ)。
-    minutes = (
-        finish_at.replace(second=0, microsecond=0)
-        - now.replace(second=0, microsecond=0)
-    ) // timedelta(minutes=1)
+    remaining = finish_at.replace(second=0, microsecond=0) - now.replace(
+        second=0, microsecond=0
+    )
+    if remaining >= _MAX_RESERVATION:
+        msg = "the finish time must be less than 24 hours away"
+        raise CubleSettingError(msg)
+    minutes = remaining // timedelta(minutes=1)
     return f"{minutes // 60:02X}{minutes % 60:02X}"
 
 

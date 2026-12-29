@@ -179,7 +179,7 @@ function progressRows(status: ApplianceStatus): Row[] {
   return rows.flatMap(([label, value]) => (value === null ? [] : [{ label, value }]));
 }
 
-/** 銘柄の表示。公式アプリの銘柄の一覧に無い銘柄は、本体の表示 (カタカナの読み) なので、そう分かるようにする。 */
+/** 銘柄の表示。公式アプリの銘柄の一覧で商品名が分からない銘柄は、本体の表示 (カタカナの読み) なので、そう分かるようにする。 */
 function brandText(supply: SupplyStatus): ReactNode {
   if (supply.brand === null) {
     return MISSING;
@@ -190,9 +190,7 @@ function brandText(supply: SupplyStatus): ReactNode {
   return (
     <>
       {supply.brand}
-      <span className="block text-slate-600 text-sm dark:text-slate-300">
-        本体で選んだ銘柄 (本体の表示のまま)
-      </span>
+      <span className="block text-slate-600 text-sm dark:text-slate-300">本体の表示のまま</span>
     </>
   );
 }
@@ -247,14 +245,11 @@ export function Alerts({ status }: { status: ApplianceStatus }) {
   } else if (status.state === "error") {
     error = "本体に異常が出ています。本体の画面の表示と取扱説明書を確かめてください。";
   }
-  const messages = error === null ? warnings : [error, ...warnings];
   return (
-    <>
-      {/* 定期的な読み取りで警告が新たに出たときに読み上げる。警告が無いときから置いておかないと、出た時に読み上げられない。 */}
-      <p aria-live="polite" className="sr-only">
-        {messages.join("\n")}
-      </p>
-      {messages.length > 0 && (
+    // 定期的な読み取りで警告が新たに出たときに読み上げる。警告が無いときから置いておかないと、出た時に読み上げられない。
+    // 空の間は sr-only で並びから外し、前後の間隔を広げない (display: none では読み上げの対象から外れる)。
+    <div aria-live="polite" className="empty:sr-only">
+      {(error !== null || warnings.length > 0) && (
         <ul className="flex flex-col gap-2">
           {error !== null && (
             <li className="rounded-xl bg-red-100 px-4 py-3 text-red-900 dark:bg-red-950 dark:text-red-200">
@@ -271,7 +266,7 @@ export function Alerts({ status }: { status: ApplianceStatus }) {
           ))}
         </ul>
       )}
-    </>
+    </div>
   );
 }
 

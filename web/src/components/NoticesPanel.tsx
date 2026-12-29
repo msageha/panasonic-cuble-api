@@ -306,16 +306,13 @@ export function NoticesPanel({ applianceId }: { applianceId: string }) {
           {error}
         </p>
       )}
-      {/* 読み込んだ結果で案内が出たときに読み上げる。案内が無いときから置いておかないと、出た時に読み上げられない。 */}
       <p className="sr-only" role="status">
         {readMessage}
       </p>
-      <p aria-live="polite" className="sr-only">
+      {/* 読み込んだ結果で案内が出たときに読み上げる。案内が無いときから置いておかないと、出た時に読み上げられない。 */}
+      <p aria-live="polite" className="not-empty:mt-3 text-slate-600 dark:text-slate-300">
         {error === null ? shortage : null}
       </p>
-      {error === null && shortage !== null && (
-        <p className="mt-3 text-slate-600 dark:text-slate-300">{shortage}</p>
-      )}
       {loading && list === null && (
         <p className="mt-3 flex items-center gap-2 text-slate-600 dark:text-slate-300">
           <Spinner /> 読み込んでいます

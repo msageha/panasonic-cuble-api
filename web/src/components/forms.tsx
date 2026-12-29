@@ -73,7 +73,8 @@ export function FinishTimeField({
         value={value}
       />
       <span className={HINT_CLASS}>
-        {formatDayClock(earliestFinish(now, leadMinutes))} 以降で、24 時間以内の時刻を選べます。
+        {formatDayClock(earliestFinish(now, leadMinutes))} 以降で、今から 24
+        時間後より前の時刻を選べます。
       </span>
       <span className={FIELD_ERROR_CLASS} id={errorId}>
         {error}
