@@ -48,6 +48,7 @@ flowchart TB
     subgraph api [api]
         routes
         web
+        settings
     end
     api --> metrics[metrics]
     api --> cuble[cuble]

@@ -39,7 +39,7 @@ Python を扱う mise task (`dev`・`lint`・`format`・`clean`) は mise が `a
 
 ## 設計上の制約
 
-- 認証は無く、LAN 内からの利用を前提にする。状態を変える endpoint は POST で JSON の本文を受け取る形にする。別のサイトのページが JSON の Content-Type で送る要求はブラウザが preflight で止め (このサーバーは CORS を許可しない)、preflight の要らない Content-Type の本文は FastAPI が JSON として解析せず 422 にするので、本文の無い POST や GET の endpoint は別のサイトから操作できてしまう。攻撃者のドメインをこのサーバーに向けて同じ origin にする DNS rebinding にはこれらが効かないので、`main.py` の middleware が、`Host` が IP アドレス・`localhost`・`ALLOWED_HOSTS` のどれでもない要求を 400 で断る。
+- 認証は無く、LAN 内からの利用を前提にする。状態を変える endpoint は、JSON の本文を受け取る POST か、PUT・DELETE にする。別のサイトのページが JSON の Content-Type か PUT・DELETE で送る要求はブラウザが preflight で止め (このサーバーは CORS を許可しない)、preflight の要らない Content-Type の本文は FastAPI が JSON として解析せず 422 にするので、本文の無い POST や GET の endpoint は別のサイトから操作できてしまう。攻撃者のドメインをこのサーバーに向けて同じ origin にする DNS rebinding にはこれらが効かないので、`main.py` の middleware が、`Host` が IP アドレス・`localhost`・`ALLOWED_HOSTS` のどれでもない要求を 400 で断る。
 - `cuble/`・`metrics/` は FastAPI 非依存のまま保つ。両者の例外から HTTP status への変換は `main.py` の exception handler で行う。
 - 洗濯の記録 (`/api/appliances/{appliance_id}/runs`) は、このサーバーが `/api/metrics` で出したメトリクスを、それを scrape している Prometheus (`PROMETHEUS_URL`) から名前で読み戻し、運転ごとにまとめる。メトリクスの名前と意味は `metrics/exposition.py` が決め、Prometheus 側の job・ラベルの設定には依存しない。`PROMETHEUS_URL` は任意で、未設定なら `runs` は 404 で、web UI は記録を出さない。記録をこのサーバーに保存しない。
 - 実機の状態を変える操作は指示があるときだけ送る。

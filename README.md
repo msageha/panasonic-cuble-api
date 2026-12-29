@@ -48,6 +48,8 @@ mise install   # ツールと Python・web UI の依存を入れ、git hooks を
 
 起動したら http://127.0.0.1:8000/ で web UI を開けます。http://127.0.0.1:8000/docs (Swagger UI) では全 endpoint を試せます。
 
+IP アドレスと `localhost` 以外の名前 (`cuble.local` や、ほかのコンテナから見たコンテナ名など) で接続するなら、その名前を環境変数 `ALLOWED_HOSTS` に `,` 区切りで書きます (port と scheme は付けない)。設定していない名前の要求には 400 を返します (理由は「[注意](#注意)」)。`mise run dev`・`mise run run-image` は、起動した環境の `ALLOWED_HOSTS` をそのまま渡します。
+
 ### endpoint
 
 | endpoint                                                                                         | 内容                                                                                        |
@@ -155,7 +157,8 @@ scrape_configs:
     scrape_interval: 1m
     metrics_path: /api/metrics
     static_configs:
-      - targets: ["192.168.1.10:8000"] # このサーバー
+      # このサーバー。名前で指すなら、その名前を ALLOWED_HOSTS に書く
+      - targets: ["192.168.1.10:8000"]
 ```
 
 | メトリクス        | 内容                                                                                                                                                                                                                                                                                                                              |
@@ -185,7 +188,7 @@ scrape のたびに、アカウントの洗濯機の一覧と各洗濯機の状�
 ## 注意
 
 - 認証はありません。Docker で起動したこのサーバーは、LAN 内の誰でも呼び出せ、洗濯機の状態と、アプリで登録した購入情報・届いたお知らせを読み、運転を始め・予約し、わが家流コースと洗剤・柔軟剤の自動投入の設定を変えられます。本体で遠隔操作を許可している間は、洗濯機が LAN 内からの要求で動き出すことを前提に置き場所と運用を決めてください。LAN の外に公開するときは、認証を持つ reverse proxy を手前に置き、このサーバーの port には proxy からしか届かないようにしてください。web UI は `/static/` と `/api/` をホストの直下に置く前提なので、proxy ではパスを前置せずに公開してください。
-- ホスト名が IP アドレス・`localhost`・`ALLOWED_HOSTS` のどれでもない URL への要求は 400 で断ります。DNS rebinding (攻撃者のドメインをこのサーバーの IP アドレスに向け、LAN 内のブラウザで開いた攻撃者のページから、このサーバーを同じ origin として操作する攻撃) を防ぐためです。名前 (`cuble.local` や、ほかのコンテナから見たコンテナ名等) で接続するなら、その名前を環境変数 `ALLOWED_HOSTS` に `,` 区切りで書きます (port と scheme は付けない)。`mise run dev`・`mise run run-image` は、起動した環境の `ALLOWED_HOSTS` をそのまま渡します。reverse proxy を置くときは、`Host` をブラウザが送ったまま転送し (nginx なら `proxy_set_header Host $http_host;`)、その公開名を書いてください。
+- IP アドレス・`localhost`・`ALLOWED_HOSTS` のどれでもないホスト名の要求を断るのは、DNS rebinding (攻撃者のドメインをこのサーバーの IP アドレスに向け、LAN 内のブラウザで開いた攻撃者のページから、このサーバーを同じ origin として操作する攻撃) を防ぐためです。reverse proxy を置くときは、`Host` をブラウザが送ったまま転送し (nginx なら `proxy_set_header Host $http_host;`)、その公開名を `ALLOWED_HOSTS` に書いてください。proxy が `Host` を upstream の名前や IP アドレスに書き換えると (nginx の既定)、このサーバーは、攻撃者のドメインで proxy に届いた要求を見分けられません。
 
 ## 開発
 

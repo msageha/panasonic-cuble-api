@@ -3,7 +3,6 @@ import logging
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI, Request, status
@@ -162,11 +161,7 @@ async def prometheus_failed(_request: Request, exc: PrometheusError) -> JSONResp
     return JSONResponse({"detail": str(exc)}, status_code=status.HTTP_502_BAD_GATEWAY)
 
 
-def _is_allowed_host(host: str) -> bool:
-    try:
-        name = urlsplit(f"//{host}").hostname or ""
-    except ValueError:
-        return False
+def _is_allowed_host_name(name: str) -> bool:
     if name == "localhost" or name in get_api_settings().allowed_hosts:
         return True
     try:
@@ -183,11 +178,17 @@ async def reject_unknown_hosts(  # noqa: PLR0917 - Starlette が位置引数で�
     # DNS rebinding (攻撃者のドメインをこのサーバーの IP アドレスに向ける) では、攻撃者のページがこのサーバーと同じ origin に
     # なり、CORS も JSON の本文の要求も効かずに洗濯機を操作できる。このとき Host は攻撃者のドメインになるので、知らない名前を拒む。
     # IP アドレスで開いたページの origin は攻撃者が作れないので、設定なしで受け付ける。
-    # request.url は、Host が不正なときに server の IP アドレスで組み立てられるので使わない。
-    if not _is_allowed_host(request.headers.get("host", "")):
+    # Host が無い・複数ある・不正な要求も拒む (RFC 9112 3.2)。このとき request.url は、server の IP アドレスか先頭の Host だけで
+    # 組み立てられ、Host と一致しない。
+    hosts = request.headers.getlist("host")
+    if hosts != [request.url.netloc] or not _is_allowed_host_name(
+        request.url.hostname or ""
+    ):
+        # reverse proxy が Host を書き換えると、ブラウザで開いた URL の名前と違うので、届いた値を示す。
         return JSONResponse(
             {
-                "detail": "the host name in the URL is not allowed; add it to ALLOWED_HOSTS"
+                "detail": f"Host {', '.join(hosts)!r} is not allowed: if a reverse proxy rewrote it, make the proxy forward the original Host; "
+                "otherwise add the host name without the port to ALLOWED_HOSTS"
             },
             status_code=status.HTTP_400_BAD_REQUEST,
         )
