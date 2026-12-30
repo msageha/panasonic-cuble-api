@@ -52,6 +52,9 @@ type Hex = Annotated[
 type WritableHex = Annotated[
     str, StringConstraints(to_upper=True, pattern=r"^([0-9A-Fa-f]{2})+$")
 ]
+# 要求で指定する ID。制約の無い str は、pydantic が孤立した surrogate (`"\ud800"` 等) を含む値も通し、
+# それを写したエラーの応答を UTF-8 で書けないので、長さの制約を付けて検証で拒ませる。
+type RequestedId = Annotated[str, StringConstraints(min_length=1)]
 
 
 class CloudIconInfo(BaseModel):
@@ -558,7 +561,9 @@ class SupplyBrands(BaseModel):
 class SupplyChoice(BaseModel):
     """自動投入に設定する銘柄。"""
 
-    brand_id: str = Field(description="銘柄の ID (`GET /api/supply-brands` の id)")
+    brand_id: RequestedId = Field(
+        description="銘柄の ID (`GET /api/supply-brands` の id)"
+    )
     amount_ml: int | None = Field(
         default=None,
         ge=3,
@@ -701,7 +706,7 @@ class StartOperation(BaseModel):
         default=None,
         description="柔軟剤の投入。省くと機器の今の設定。自動投入を使えないコースでは手動になる",
     )
-    my_home_course_id: str | None = Field(
+    my_home_course_id: RequestedId | None = Field(
         default=None,
         description="わが家流のコースで使う、登録したわが家流コースの ID",
     )
@@ -751,7 +756,7 @@ type Operation = Annotated[
 class NoticeRead(BaseModel):
     """既読にするお知らせ。"""
 
-    notice_id: str = Field(min_length=1, description="お知らせの ID")
+    notice_id: RequestedId = Field(description="お知らせの ID")
 
 
 class Notice(BaseModel):

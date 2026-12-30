@@ -83,12 +83,8 @@ async def invalid_request(
 ) -> JSONResponse:
     # 既定の応答は各エラーに入力値を付けるが、NaN や孤立した surrogate のように JSON の応答に
     # 書けない値では応答の生成が失敗して 500 になるので除く。
-    errors = [
-        {key: value for key, value in error.items() if key != "input"}
-        for error in exc.errors()
-    ]
     return JSONResponse(
-        {"detail": jsonable_encoder(errors)},
+        {"detail": jsonable_encoder(exc.errors(), exclude={"input"})},
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
     )
 
