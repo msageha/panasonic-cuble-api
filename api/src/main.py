@@ -6,6 +6,8 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
@@ -73,6 +75,18 @@ app = FastAPI(
     redoc_url=None,
 )
 app.include_router(router)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(
+    _request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    # 既定の応答は各エラーに入力値を付けるが、NaN や孤立した surrogate のように JSON の応答に
+    # 書けない値では応答の生成が失敗して 500 になるので除く。
+    return JSONResponse(
+        {"detail": jsonable_encoder(exc.errors(), exclude={"input"})},
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+    )
 
 
 @app.exception_handler(CubleApplianceNotFoundError)
